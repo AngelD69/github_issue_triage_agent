@@ -34,8 +34,17 @@ class IssueClassification(BaseModel):
     short_reason: str
 
 
+class DocChunk(BaseModel):
+    """A chunk of a doc/issue produced at index-build time, before embedding."""
+
+    text: str
+    file_path: str
+    heading: str
+    url: str
+
+
 class RetrievedChunk(BaseModel):
-    """A single retrieved chunk from Chroma."""
+    """A single retrieved chunk from Chroma, with its similarity score."""
 
     text: str
     source_url: str

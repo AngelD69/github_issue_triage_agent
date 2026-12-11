@@ -114,3 +114,41 @@ new issue -> classify -> search docs -> grade results
   pull real data.
 - Next: once the target repo is set, run `scripts/fetch_data.py` for real,
   then start on RAG ingestion (Chroma) over the fetched docs/issues.
+- `GITHUB_REPO` set to `AngelD69/github_issue_triage_agent`; local repo
+  renamed `master` -> `main` and pushed. (Hit a Windows Git Credential
+  Manager vs. `gh` active-account conflict on first push; fixed with a
+  repo-local `credential.https://github.com.helper` pointing at
+  `gh auth git-credential`, no global git config touched.)
+- `scripts/fetch_data.py` run for real against that repo: 1 doc
+  (`README.md`), 0 issues (none exist there yet).
+
+### Phase 3 — Retrieval pipeline (2026-12-11)
+- `chunking.py` added: `split_by_headings()` splits markdown on heading
+  lines; `chunk_markdown()` further splits long sections at `max_chars`
+  with `overlap_chars` overlap, producing `DocChunk` (text, file_path,
+  heading, url) with a GitHub-style `#heading-slug` anchor per chunk.
+- `schemas.py`: added `DocChunk` (pre-embedding chunk, no score).
+- `rag.py` rewritten for real: `get_embedder()` (local
+  sentence-transformers, `EMBEDDING_MODEL` from config), `embed_texts()`
+  (disk-cached by `model:text` hash under `data/embedding_cache/`, so
+  rebuilding the index skips re-embedding unchanged text), `build_index()`
+  (reads `data/docs.json` + `data/issues.json`, chunks docs, embeds
+  everything, upserts into two Chroma collections `"docs"` and `"issues"`
+  with cosine distance), `search_docs()` / `search_similar_issues()`
+  (embed the query, return `RetrievedChunk` with similarity score in
+  [0, 1] and the chunk's source URL). Every function accepts an injectable
+  `client`/`embedder` for testing.
+- `scripts/build_index.py` and `scripts/search_demo.py` added.
+- `tests/test_chunking.py` and `tests/test_rag.py` added. The rag tests use
+  a real local (on-disk) Chroma client but a fake deterministic
+  bag-of-words embedder, so no model download or network call happens in
+  the test suite.
+- Ran the real pipeline end-to-end: `scripts/build_index.py` downloaded
+  `BAAI/bge-small-en-v1.5` (one-time) and indexed 6 doc chunks from the
+  real `README.md`; `scripts/search_demo.py "how do I run the tests?"`
+  returned the correct section (`#run-tests-lint`) ranked first, with a
+  working source link and a 0.755 similarity score.
+- All 39 tests pass; `ruff check .` clean.
+- Next: wire real `classify`/`search`/`grade`/`write` node logic into the
+  LangGraph pipeline using `llm.py` + `rag.py`, replacing the remaining
+  stubs.
