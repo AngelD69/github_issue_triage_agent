@@ -14,10 +14,11 @@ class Settings(BaseSettings):
 
     groq_api_key: str = ""
     groq_base_url: str = "https://api.groq.com/openai/v1"
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
 
     github_token: str = ""
     github_repo: str = ""
+    eval_repo: str = ""  # falls back to github_repo when unset
 
     chroma_persist_dir: str = "./data/chroma"
     embedding_model: str = "BAAI/bge-small-en-v1.5"

@@ -152,3 +152,57 @@ new issue -> classify -> search docs -> grade results
 - Next: wire real `classify`/`search`/`grade`/`write` node logic into the
   LangGraph pipeline using `llm.py` + `rag.py`, replacing the remaining
   stubs.
+
+### Phase 4 — Evaluation harness, before the agent (2026-12-11)
+- Built the eval harness before wiring real agent node logic, per the
+  task's explicit sequencing.
+- `AngelD69/github_issue_triage_agent` has zero issues (brand new repo), so
+  an eval set built from it would be empty. Asked the user; they chose
+  `pallets/click` as the eval source repo. Added `EVAL_REPO` setting
+  (`config.py`) that `scripts/build_eval_set.py` falls back from if unset.
+- `github_client.py`: added `fetch_issue_comments()` (ETag-cached, same
+  pattern as the rest of the client).
+- `llm.py`: `call_structured()` gained an opt-in `return_usage=True` path
+  returning `(result, CallUsage)` for cost tracking, backward compatible
+  with existing callers/tests. Added an approximate Groq pricing table
+  (clearly flagged as rough, not live pricing).
+- **Model correction**: Groq retired `llama-3.3-70b-versatile`. Checked the
+  key's real `/models` list and switched the default to
+  `openai/gpt-oss-120b` everywhere (`config.py`, `.env`/`.env.example`,
+  tests, pricing table).
+- `eval/labeling.py`: heuristic label -> `IssueCategory` mapping, duplicate
+  detection (label + "duplicate of #N" regex over issue body/comments), and
+  a `rejected AI` spam-label exclusion filter.
+- `eval/schemas.py`: `EvalCase`, `BaselineOutput` (one combined LLM call:
+  category + confidence + duplicate guess + draft reply), `GroundednessJudgement`.
+- `eval/metrics.py`: classification accuracy, duplicate precision/recall,
+  retrieval hit-rate, groundedness rate, mean -- each returns `None` (not a
+  misleading 0.0) when there are no eligible samples.
+- `eval/report.py`: `metrics_to_markdown()`.
+- `scripts/build_eval_set.py`: fetches closed issues + their comments,
+  derives ground truth via `eval/labeling.py`, seeded-shuffles and splits
+  into `eval/dev.jsonl` / `eval/heldout.jsonl`.
+- `eval/run_eval.py`: `--mode baseline` makes one LLM call per issue (no
+  retrieval, no graph) plus a second LLM-as-judge groundedness call;
+  `--mode agent` is a documented placeholder (`SystemExit` with a clear
+  message) until the real graph nodes are wired. Saves
+  `eval/results/<mode>.json` and prints a markdown table.
+- `eval/README.md`: documents the dev/heldout discipline and is explicit
+  about the labeling heuristics' limits.
+- Ran the real pipeline end-to-end against `pallets/click`:
+  `build_eval_set.py --max-issues 30` -> 8 dev + 4 heldout cases (18 of 30
+  fetched were excluded as `rejected AI` spam). `run_eval.py --mode
+  baseline --split dev` -> real Groq calls, saved
+  `eval/results/baseline.json`: classification_accuracy 0.125,
+  groundedness_rate 0.0 (expected -- almost every `true_category` is
+  `other` given this repo's sparse labels, and the baseline has zero
+  retrieval context by design), duplicate_precision/recall/retrieval_hit_rate
+  all `N/A` (no positive samples / no retrieval step), avg latency ~8.6s,
+  total cost ~$0.008.
+- 55 tests pass (added `test_eval_labeling.py`, `test_eval_metrics.py`,
+  `test_eval_report.py`, plus a `fetch_issue_comments` test and a
+  `return_usage` test); `ruff check .` clean.
+- Next: wire real node logic (`classify`/`search`/`grade`/`write`/
+  `confidence`) into the LangGraph pipeline using `llm.py` + `rag.py`, then
+  add `--mode agent` to `eval/run_eval.py` and compare it against the
+  baseline numbers above.

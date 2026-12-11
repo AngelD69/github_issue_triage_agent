@@ -6,11 +6,11 @@ from triage_agent.llm import call_structured
 from triage_agent.schemas import IssueCategory, IssueClassification
 
 
-def _mock_client(content: str) -> MagicMock:
+def _mock_client(content: str, usage=None) -> MagicMock:
     client = MagicMock()
     choice = MagicMock()
     choice.message.content = content
-    client.chat.completions.create.return_value = MagicMock(choices=[choice])
+    client.chat.completions.create.return_value = MagicMock(choices=[choice], usage=usage)
     return client
 
 
@@ -22,7 +22,7 @@ def test_call_structured_parses_valid_json():
 
     result = call_structured(
         client=client,
-        model="llama-3.3-70b-versatile",
+        model="openai/gpt-oss-120b",
         prompt="classify this issue",
         response_model=IssueClassification,
     )
@@ -30,6 +30,27 @@ def test_call_structured_parses_valid_json():
     assert result.category == IssueCategory.BUG
     assert result.confidence == 0.9
     client.chat.completions.create.assert_called_once()
+
+
+def test_call_structured_returns_usage_when_requested():
+    valid_json = IssueClassification(
+        category=IssueCategory.BUG, confidence=0.9, short_reason="crash on launch"
+    ).model_dump_json()
+    usage = MagicMock(prompt_tokens=42, completion_tokens=7)
+    client = _mock_client(valid_json, usage=usage)
+
+    result, call_usage = call_structured(
+        client=client,
+        model="openai/gpt-oss-120b",
+        prompt="classify this issue",
+        response_model=IssueClassification,
+        return_usage=True,
+    )
+
+    assert result.category == IssueCategory.BUG
+    assert call_usage.prompt_tokens == 42
+    assert call_usage.completion_tokens == 7
+    assert call_usage.estimate_cost_usd("openai/gpt-oss-120b") > 0
 
 
 def test_call_structured_retries_on_invalid_json_then_succeeds():
@@ -49,7 +70,7 @@ def test_call_structured_retries_on_invalid_json_then_succeeds():
 
     result = call_structured(
         client=client,
-        model="llama-3.3-70b-versatile",
+        model="openai/gpt-oss-120b",
         prompt="classify this issue",
         response_model=IssueClassification,
         max_retries=2,
@@ -68,7 +89,7 @@ def test_call_structured_raises_after_exhausting_retries():
     try:
         call_structured(
             client=client,
-            model="llama-3.3-70b-versatile",
+            model="openai/gpt-oss-120b",
             prompt="classify this issue",
             response_model=IssueClassification,
             max_retries=1,

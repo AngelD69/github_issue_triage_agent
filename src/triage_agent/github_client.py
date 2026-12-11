@@ -128,6 +128,15 @@ class GitHubClient:
 
         return issues[:max_issues]
 
+    def fetch_issue_comments(
+        self, repo: str, issue_number: int, max_comments: int = 50
+    ) -> list[dict[str, Any]]:
+        """Fetch up to `max_comments` comments on one issue, oldest first."""
+        return self._get(
+            f"{GITHUB_API}/repos/{repo}/issues/{issue_number}/comments",
+            params={"per_page": min(100, max_comments)},
+        )[:max_comments]
+
     def fetch_docs(self, repo: str) -> dict[str, str]:
         """Fetch README.md and every *.md file under docs/, keyed by path."""
         docs: dict[str, str] = {}

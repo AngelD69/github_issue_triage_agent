@@ -4,6 +4,7 @@ Keeping the client construction and the retry/validation logic here means no
 other module needs to know which provider is behind the OpenAI-compatible API.
 """
 
+from dataclasses import dataclass
 from typing import TypeVar
 
 from openai import OpenAI
@@ -12,6 +13,30 @@ from pydantic import BaseModel, ValidationError
 from triage_agent.config import Settings, get_settings
 
 T = TypeVar("T", bound=BaseModel)
+
+# Approximate Groq pricing, USD per 1M tokens. These are rough, may drift
+# from Groq's live pricing (check https://groq.com/pricing), and exist only
+# to give eval cost numbers a rough order of magnitude -- update them if you
+# need accurate cost tracking.
+_APPROX_PRICE_PER_1M_TOKENS: dict[str, dict[str, float]] = {
+    "openai/gpt-oss-120b": {"input": 0.15, "output": 0.75},
+    "openai/gpt-oss-20b": {"input": 0.10, "output": 0.50},
+}
+_DEFAULT_PRICE = {"input": 0.20, "output": 0.20}
+
+
+@dataclass
+class CallUsage:
+    """Token usage for one LLM call, used for approximate cost tracking."""
+
+    prompt_tokens: int
+    completion_tokens: int
+
+    def estimate_cost_usd(self, model: str) -> float:
+        price = _APPROX_PRICE_PER_1M_TOKENS.get(model, _DEFAULT_PRICE)
+        return (
+            self.prompt_tokens * price["input"] + self.completion_tokens * price["output"]
+        ) / 1_000_000
 
 
 def get_client(settings: Settings | None = None) -> OpenAI:
@@ -26,12 +51,14 @@ def call_structured(
     prompt: str,
     response_model: type[T],
     max_retries: int = 2,
-) -> T:
+    return_usage: bool = False,
+) -> T | tuple[T, CallUsage]:
     """Call the chat model and parse its reply into `response_model`.
 
     Retries up to `max_retries` times if the model's output fails Pydantic
     validation, appending the validation error to the prompt so the model can
-    correct itself.
+    correct itself. With `return_usage=True`, returns `(result, CallUsage)`
+    for the call that finally succeeded.
     """
     messages = [{"role": "user", "content": prompt}]
     last_error: ValidationError | None = None
@@ -44,7 +71,14 @@ def call_structured(
         )
         raw = completion.choices[0].message.content or ""
         try:
-            return response_model.model_validate_json(raw)
+            parsed = response_model.model_validate_json(raw)
+            if not return_usage:
+                return parsed
+            usage = completion.usage
+            return parsed, CallUsage(
+                prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+                completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
+            )
         except ValidationError as exc:
             last_error = exc
             messages.append({"role": "assistant", "content": raw})

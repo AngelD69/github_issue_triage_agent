@@ -1,0 +1,171 @@
+"""Runs the evaluation harness and prints a markdown report.
+
+Modes:
+  --mode baseline  one LLM call per issue, no retrieval, no graph (implemented)
+  --mode agent     full LangGraph pipeline -- not wired yet. CLAUDE.md asks
+                   for the eval harness to be built *before* the agent, so
+                   this mode is a placeholder until that phase lands.
+
+Run with:
+    uv run python eval/run_eval.py --mode baseline --split dev
+    uv run python eval/run_eval.py --mode baseline --split heldout   # once, at the end
+"""
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from eval.metrics import (  # noqa: E402
+    classification_accuracy,
+    duplicate_precision_recall,
+    groundedness_rate,
+    mean,
+    retrieval_hit_rate,
+)
+from eval.report import metrics_to_markdown  # noqa: E402
+from eval.schemas import BaselineOutput, EvalCase, GroundednessJudgement  # noqa: E402
+from triage_agent.config import Settings, get_settings  # noqa: E402
+from triage_agent.llm import call_structured, get_client  # noqa: E402
+
+
+def _load_cases(split_path: Path) -> list[EvalCase]:
+    cases = []
+    with split_path.open(encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                cases.append(EvalCase.model_validate_json(line))
+    return cases
+
+
+def _baseline_prompt(case: EvalCase) -> str:
+    return (
+        "You are triaging a GitHub issue with no access to project docs or past "
+        "issues. Respond with JSON matching this schema:\n"
+        '{"category": "bug" | "question" | "feature" | "duplicate" | "other", '
+        '"confidence": float 0-1, "short_reason": string, '
+        '"is_duplicate": boolean, "duplicate_reason": string, '
+        '"answer_markdown": string}\n\n'
+        f"Title: {case.title}\nBody: {case.body}\n"
+    )
+
+
+def _groundedness_prompt(answer_markdown: str, retrieved_texts: list[str]) -> str:
+    if retrieved_texts:
+        context = "\n\n".join(f"[chunk {i + 1}] {t}" for i, t in enumerate(retrieved_texts))
+    else:
+        context = "(no reference chunks were retrieved)"
+    return (
+        "You are a strict fact-checker. Given the reference chunks below, decide "
+        "whether every factual claim in the reply is supported by them. If no "
+        "chunks are given, any specific factual claim about the project is "
+        "unsupported. Respond with JSON matching this schema:\n"
+        '{"is_grounded": boolean, "unsupported_claims": [string, ...]}\n\n'
+        f"Reference chunks:\n{context}\n\nReply to check:\n{answer_markdown}\n"
+    )
+
+
+def run_baseline(cases: list[EvalCase], settings: Settings) -> dict:
+    """One LLM call per issue (no retrieval, no graph), then a judge call."""
+    client = get_client(settings)
+    per_case = []
+
+    for case in cases:
+        start = time.perf_counter()
+        prediction, usage = call_structured(
+            client=client,
+            model=settings.groq_model,
+            prompt=_baseline_prompt(case),
+            response_model=BaselineOutput,
+            return_usage=True,
+        )
+        judgement, judge_usage = call_structured(
+            client=client,
+            model=settings.groq_model,
+            prompt=_groundedness_prompt(prediction.answer_markdown, []),
+            response_model=GroundednessJudgement,
+            return_usage=True,
+        )
+        latency = time.perf_counter() - start
+        cost = usage.estimate_cost_usd(settings.groq_model) + judge_usage.estimate_cost_usd(
+            settings.groq_model
+        )
+
+        per_case.append(
+            {
+                "issue_number": case.issue_number,
+                "true_category": case.true_category.value,
+                "predicted_category": prediction.category.value,
+                "true_is_duplicate": case.is_duplicate,
+                "predicted_is_duplicate": prediction.is_duplicate,
+                "is_grounded": judgement.is_grounded,
+                "latency_seconds": latency,
+                "cost_usd": cost,
+            }
+        )
+
+    dup_metrics = duplicate_precision_recall(
+        [c["predicted_is_duplicate"] for c in per_case],
+        [c["true_is_duplicate"] for c in per_case],
+    )
+
+    aggregate = {
+        "n_cases": len(per_case),
+        "classification_accuracy": classification_accuracy(
+            [c["predicted_category"] for c in per_case],
+            [c["true_category"] for c in per_case],
+        ),
+        "duplicate_precision": dup_metrics.precision,
+        "duplicate_recall": dup_metrics.recall,
+        "retrieval_hit_rate": retrieval_hit_rate([]),  # baseline has no retrieval step
+        "groundedness_rate": groundedness_rate([c["is_grounded"] for c in per_case]),
+        "avg_latency_seconds": mean([c["latency_seconds"] for c in per_case]),
+        "avg_cost_usd": mean([c["cost_usd"] for c in per_case]),
+        "total_cost_usd": sum(c["cost_usd"] for c in per_case),
+    }
+
+    return {"mode": "baseline", "per_case": per_case, "aggregate": aggregate}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=["baseline", "agent"], default="baseline")
+    parser.add_argument("--split", choices=["dev", "heldout"], default="dev")
+    parser.add_argument("--eval-dir", type=Path, default=Path("eval"))
+    args = parser.parse_args()
+
+    if args.mode == "agent":
+        raise SystemExit(
+            "agent mode isn't implemented yet -- the eval harness is built "
+            "before the agent, per CLAUDE.md. Run --mode baseline for now."
+        )
+
+    if args.split == "heldout":
+        print(
+            "Reporting on heldout.jsonl -- remember: read this once, after "
+            "all tuning is done on dev.jsonl.\n"
+        )
+
+    split_path = args.eval_dir / f"{args.split}.jsonl"
+    cases = _load_cases(split_path)
+    if not cases:
+        raise SystemExit(f"{split_path} is empty. Run scripts/build_eval_set.py first.")
+
+    settings = get_settings()
+    results = run_baseline(cases, settings)
+
+    results_dir = args.eval_dir / "results"
+    results_dir.mkdir(parents=True, exist_ok=True)
+    out_path = results_dir / f"{args.mode}.json"
+    out_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
+
+    print(metrics_to_markdown(f"{args.mode} ({args.split}, n={len(cases)})", results["aggregate"]))
+    print(f"\nSaved per-case results to {out_path}")
+
+
+if __name__ == "__main__":
+    main()
