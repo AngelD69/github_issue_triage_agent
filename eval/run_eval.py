@@ -126,7 +126,10 @@ def run_agent(cases: list[EvalCase], settings: Settings) -> dict:
                 side_effect=_tracked_call_structured(tracker, settings.groq_model),
             ),
         ):
-            final_state = graph.invoke(TriageState(issue=issue))
+            final_state = graph.invoke(
+                TriageState(issue=issue),
+                config={"configurable": {"thread_id": f"eval-{case.repo}#{case.issue_number}"}},
+            )
         latency = time.perf_counter() - start
 
         draft = final_state["draft"]

@@ -1,13 +1,17 @@
 """Builds the LangGraph triage graph:
 
-classify -> search_docs -> grade_results
+guard_issue -> classify -> search_docs -> grade_results
   (if weak and retry_count < max_search_retries and step_count under the
    hard cap: rewrite_query -> search_docs, looping)
-  -> write_reply -> confidence_check -> finalize -> END
+  -> write_reply -> confidence_check -> human_review -> finalize -> END
+
+human_review pauses the run via interrupt() until a ReviewDecision is
+supplied, which requires the graph to be compiled with a checkpointer.
 """
 
 from functools import partial
 
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, StateGraph
 
 from triage_agent.config import Settings, get_settings
@@ -15,6 +19,8 @@ from triage_agent.nodes.classify import classify
 from triage_agent.nodes.confidence_check import confidence_check
 from triage_agent.nodes.finalize import finalize
 from triage_agent.nodes.grade_results import grade_results
+from triage_agent.nodes.guard_issue import guard_issue
+from triage_agent.nodes.human_review import human_review
 from triage_agent.nodes.rewrite_query import rewrite_query
 from triage_agent.nodes.search_docs import search_docs
 from triage_agent.nodes.write_reply import write_reply
@@ -30,20 +36,28 @@ def _should_retry_search(state: TriageState, settings: Settings) -> bool:
     return not state.grade.is_sufficient and state.retry_count < settings.max_search_retries
 
 
-def build_graph(settings: Settings | None = None):
-    """Compile the triage StateGraph using the given (or current) settings."""
+def build_graph(settings: Settings | None = None, checkpointer=None):
+    """Compile the triage StateGraph using the given (or current) settings.
+
+    `checkpointer` defaults to an in-memory saver (fine for a single
+    process/CLI run or tests). Pass a persistent one (see checkpoint.py)
+    when a run must be resumable from a later process, e.g. the API.
+    """
     settings = settings or get_settings()
     builder = StateGraph(TriageState)
 
+    builder.add_node("guard_issue", partial(guard_issue, settings=settings))
     builder.add_node("classify", partial(classify, settings=settings))
     builder.add_node("search_docs", partial(search_docs, settings=settings))
     builder.add_node("grade_results", partial(grade_results, settings=settings))
     builder.add_node("rewrite_query", rewrite_query)
     builder.add_node("write_reply", partial(write_reply, settings=settings))
     builder.add_node("confidence_check", partial(confidence_check, settings=settings))
-    builder.add_node("finalize", finalize)
+    builder.add_node("human_review", human_review)
+    builder.add_node("finalize", partial(finalize, settings=settings))
 
-    builder.set_entry_point("classify")
+    builder.set_entry_point("guard_issue")
+    builder.add_edge("guard_issue", "classify")
     builder.add_edge("classify", "search_docs")
     builder.add_edge("search_docs", "grade_results")
 
@@ -55,7 +69,8 @@ def build_graph(settings: Settings | None = None):
     builder.add_edge("rewrite_query", "search_docs")
 
     builder.add_edge("write_reply", "confidence_check")
-    builder.add_edge("confidence_check", "finalize")
+    builder.add_edge("confidence_check", "human_review")
+    builder.add_edge("human_review", "finalize")
     builder.add_edge("finalize", END)
 
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer or InMemorySaver())

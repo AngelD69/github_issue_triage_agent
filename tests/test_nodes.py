@@ -1,9 +1,17 @@
+import json
+from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from triage_agent.config import Settings
+from triage_agent.guardrails import GuardrailViolation
 from triage_agent.nodes.classify import classify
 from triage_agent.nodes.confidence_check import confidence_check
 from triage_agent.nodes.finalize import finalize
 from triage_agent.nodes.grade_results import grade_results
+from triage_agent.nodes.guard_issue import guard_issue
+from triage_agent.nodes.human_review import human_review
 from triage_agent.nodes.rewrite_query import rewrite_query
 from triage_agent.nodes.search_docs import search_docs
 from triage_agent.nodes.write_reply import write_reply
@@ -14,8 +22,82 @@ from triage_agent.schemas import (
     IssueClassification,
     RetrievalGrade,
     RetrievedChunk,
+    ReviewAction,
 )
 from triage_agent.state import TriageState
+
+
+def _guard_settings(tmp_path, **overrides) -> Settings:
+    defaults = {
+        "block_list_terms": "",
+        "max_issue_chars": 20_000,
+        "daily_cost_cap_usd": 5.0,
+        "cost_log_path": str(tmp_path / "cost_log.jsonl"),
+    }
+    return Settings(**{**defaults, **overrides})
+
+
+def test_guard_issue_passes_clean_issue(sample_state: TriageState, tmp_path):
+    result = guard_issue(sample_state, settings=_guard_settings(tmp_path))
+
+    assert result["issue"].body == sample_state.issue.body
+    assert result["step_count"] == 1
+    assert result["trace"][-1].summary == "ok"
+
+
+def test_guard_issue_truncates_long_body(sample_state: TriageState, tmp_path):
+    state = sample_state.model_copy(
+        update={"issue": sample_state.issue.model_copy(update={"body": "x" * 100})}
+    )
+    settings = _guard_settings(tmp_path, max_issue_chars=10)
+
+    result = guard_issue(state, settings=settings)
+
+    assert len(result["issue"].body) > 10  # includes the truncation notice
+    assert result["issue"].body.startswith("x" * 10)
+    assert "truncated" in result["trace"][-1].summary
+
+
+def test_guard_issue_blocks_on_block_list_terms(sample_state: TriageState, tmp_path):
+    settings = _guard_settings(tmp_path, block_list_terms="secret-token")
+    state = sample_state.model_copy(
+        update={
+            "issue": sample_state.issue.model_copy(
+                update={"body": "here is a secret-token for you"}
+            )
+        }
+    )
+
+    with pytest.raises(GuardrailViolation):
+        guard_issue(state, settings=settings)
+
+
+def test_guard_issue_blocks_when_daily_cost_cap_already_hit(sample_state: TriageState, tmp_path):
+    settings = _guard_settings(tmp_path, daily_cost_cap_usd=1.0)
+    cost_log = tmp_path / "cost_log.jsonl"
+    cost_log.parent.mkdir(parents=True, exist_ok=True)
+    cost_log.write_text(
+        json.dumps({"date": datetime.now(UTC).date().isoformat(), "cost_usd": 1.5}) + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(GuardrailViolation):
+        guard_issue(sample_state, settings=settings)
+
+
+def test_human_review_validates_resume_payload(sample_state: TriageState):
+    state = sample_state.model_copy(
+        update={"draft": DraftReply(answer_markdown="x", confidence=0.9)}
+    )
+    with patch(
+        "triage_agent.nodes.human_review.interrupt",
+        return_value={"action": "approve", "reviewer": "bob"},
+    ):
+        result = human_review(state)
+
+    assert result["review"].action == ReviewAction.APPROVE
+    assert result["review"].reviewer == "bob"
+    assert result["review"].approved is True
 
 
 def test_classify_sets_classification(sample_state: TriageState):

@@ -12,6 +12,7 @@ from openai import OpenAI, RateLimitError
 from pydantic import BaseModel, ValidationError
 
 from triage_agent.config import Settings, get_settings
+from triage_agent.guardrails import CostTracker
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -66,6 +67,7 @@ def call_structured(
     response_model: type[T],
     max_retries: int = 2,
     return_usage: bool = False,
+    settings: Settings | None = None,
 ) -> T | tuple[T, CallUsage]:
     """Call the chat model and parse its reply into `response_model`.
 
@@ -73,7 +75,9 @@ def call_structured(
     validation, appending the validation error to the prompt so the model can
     correct itself. With `return_usage=True`, returns `(result, CallUsage)`
     for the call that finally succeeded. Rate-limit (429) responses are
-    retried separately, with exponential backoff.
+    retried separately, with exponential backoff. When `settings` is given,
+    the call's estimated cost is appended to the local daily cost log (see
+    guardrails.CostTracker) regardless of `return_usage`.
     """
     messages = [{"role": "user", "content": prompt}]
     last_error: ValidationError | None = None
@@ -88,13 +92,16 @@ def call_structured(
         raw = completion.choices[0].message.content or ""
         try:
             parsed = response_model.model_validate_json(raw)
+            usage_obj = completion.usage
+            usage = CallUsage(
+                prompt_tokens=getattr(usage_obj, "prompt_tokens", 0) or 0,
+                completion_tokens=getattr(usage_obj, "completion_tokens", 0) or 0,
+            )
+            if settings is not None:
+                CostTracker(settings=settings).record(usage.estimate_cost_usd(model))
             if not return_usage:
                 return parsed
-            usage = completion.usage
-            return parsed, CallUsage(
-                prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
-                completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
-            )
+            return parsed, usage
         except ValidationError as exc:
             last_error = exc
             messages.append({"role": "assistant", "content": raw})

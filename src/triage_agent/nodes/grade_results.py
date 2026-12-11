@@ -36,6 +36,7 @@ def grade_results(state: TriageState, settings: Settings | None = None) -> dict:
         model=settings.groq_model,
         prompt=prompt,
         response_model=RetrievalGrade,
+        settings=settings,
     )
 
     trace = TraceStep(

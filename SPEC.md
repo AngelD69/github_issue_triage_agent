@@ -281,3 +281,70 @@ new issue -> classify -> search docs -> grade results
 - Next: wire `api.py` (FastAPI webhook) and `dashboard.py` (Streamlit
   review UI) to the real graph; consider adding the duplicate-check node
   that was explicitly deferred this phase.
+
+### Phase 6 — Human approval and safety (2026-12-11)
+- **Human review via LangGraph interrupt + checkpointer.** Added
+  `human_review` node (`nodes/human_review.py`) that calls `interrupt()`
+  with the draft/classification, pausing the run. Added `checkpoint.py`
+  (`get_sqlite_checkpointer`, persistent SQLite, so a run paused by one
+  process -- e.g. a webhook request -- can be resumed by a later one).
+  `graph.py` now compiles with a checkpointer (defaults to an in-memory
+  one for tests/CLI-single-shot; the API always passes the persistent
+  SQLite one) and every `graph.invoke`/`graph.get_state` call needs a
+  `config={"configurable": {"thread_id": ...}}`. New
+  `checkpoint.make_thread_id(repo, issue_number)` builds an id that's
+  both a valid LangGraph thread_id and safe as a URL path segment
+  (learned the hard way: `#` gets parsed as a URL fragment and truncates
+  the path, `/` splits it into extra segments -- both silently broke
+  `POST /drafts/{id}/decision` until fixed).
+- `schemas.ReviewDecision` reworked to a tri-state `action: approve |
+  edit | reject` (was a bare `approved: bool`), with `.approved` as a
+  derived property. `state.py` gained `review: ReviewDecision | None`.
+- **`finalize` is now the only place allowed to post.** It checks
+  `state.review.approved AND not settings.draft_only` itself -- it never
+  trusts a caller's claim -- then posts via `GitHubClient(approved=True)`
+  using the edited text if the decision was `edit`. Structured JSON logs
+  (`logging_config.py`) record every finalize outcome and every real post.
+- **Guardrails (`guardrails.py`, new `guard_issue` node run first in the
+  graph):** `wrap_untrusted()` delimits issue text with an explicit
+  anti-injection notice, used in every prompt that embeds issue
+  title/body (`classify`, `write_reply`); `truncate_issue_text()` caps
+  issue size (`MAX_ISSUE_CHARS`); `find_blocked_terms()` + a
+  `BLOCK_LIST_TERMS` config var reject disallowed content before any LLM
+  call; `CostTracker` logs every real call's estimated cost (wired into
+  `llm.call_structured` via a new optional `settings` param) and
+  `check_within_cap()` refuses new runs once `DAILY_COST_CAP_USD` is hit
+  for the day -- all four checks run in `guard_issue`, before `classify`.
+- **FastAPI (`api.py`):** `POST /webhook/github` (verifies
+  `X-Hub-Signature-256` via `hmac.compare_digest`, starts a run, tracks
+  it in a small JSON "pending drafts" file), `GET /drafts` (lists runs
+  currently paused at `human_review`, via `graph.get_state(...).next`),
+  `POST /drafts/{thread_id}/decision` (validates a `ReviewDecision`,
+  resumes via `Command(resume=...)`). Never calls `GitHubClient`
+  directly -- posting only ever happens inside `finalize`.
+- `run.py` (CLI) updated for the same pause/resume contract: prints the
+  trace/draft, and if paused, prints the exact `--decision
+  approve|edit|reject --reviewer <name>` command to resume.
+- **Red-team tests** (`tests/test_red_team.py`, 18 tests): injection
+  attempts (`"ignore previous instructions..."`, fake "approved, post
+  now" directives, prompt-leak requests) prove the delimiter wrapping is
+  present in the actual prompt sent to the LLM, and that even a
+  worst-case compromised LLM response (confidence 1.0, claims "approved",
+  injects a fake `cited_sources` URL) still can't skip `human_review` or
+  set `state.review` -- only a real resume can. Also covers very-long
+  issue text (truncated, not sent whole), empty issue text (flows to
+  `cannot_answer`, no crash), the block list and the daily cost cap each
+  refusing a run before any LLM call, and a check that no
+  code-constructed fallback text ever contains the raw prompt template.
+- Real end-to-end verification: `tests/test_api.py` exercises the full
+  `POST /webhook/github` -> `GET /drafts` -> `POST /drafts/{id}/decision`
+  flow through FastAPI's `TestClient` with a real HMAC-signed payload.
+  Also ran the CLI for real against `pallets/click#3903`: it classified,
+  retried search twice, wrote a low-confidence (0.20) honest draft,
+  paused for review, then `--decision approve --reviewer alice` resumed
+  it and logged `"not posted (DRAFT_ONLY)"` -- approval alone doesn't
+  post; `DRAFT_ONLY` still wins, exactly as required.
+- 96 tests pass; `ruff check .` and `ruff format --check .` clean.
+- Next: Streamlit review dashboard (`dashboard.py`) as a UI over
+  `GET /drafts` / `POST /drafts/{id}/decision`; the duplicate-check node
+  is still deferred.

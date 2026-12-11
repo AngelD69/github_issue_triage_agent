@@ -32,6 +32,14 @@ class Settings(BaseSettings):
     max_search_retries: int = 2
     max_steps_per_issue: int = 10
 
+    github_webhook_secret: str = ""
+    checkpoint_db_path: str = "./data/checkpoints.sqlite"
+    pending_drafts_path: str = "./data/pending_drafts.json"
+    max_issue_chars: int = 20_000
+    daily_cost_cap_usd: float = 5.0
+    cost_log_path: str = "./data/cost_log.jsonl"
+    block_list_terms: str = ""  # comma-separated; see guardrails.py
+
 
 def get_settings() -> Settings:
     """Return a fresh Settings instance read from the current environment."""

@@ -9,6 +9,7 @@ from triage_agent.schemas import (
     IssueClassification,
     RetrievalGrade,
     RetrievedChunk,
+    ReviewDecision,
     TraceStep,
 )
 
@@ -24,5 +25,6 @@ class TriageState(BaseModel):
     retry_count: int = 0
     draft: DraftReply | None = None
     decision: AgentDecision | None = None
+    review: ReviewDecision | None = None
     trace: list[TraceStep] = Field(default_factory=list)
     step_count: int = 0

@@ -83,12 +83,25 @@ class TraceStep(BaseModel):
     summary: str
 
 
+class ReviewAction(str, Enum):
+    """What a human reviewer decided to do with a draft."""
+
+    APPROVE = "approve"
+    EDIT = "edit"
+    REJECT = "reject"
+
+
 class ReviewDecision(BaseModel):
     """Human decision recorded after review."""
 
-    approved: bool
+    action: ReviewAction
     edited_markdown: str | None = None
     reviewer: str
+
+    @property
+    def approved(self) -> bool:
+        """True if this decision clears the draft (as-is or edited) for posting."""
+        return self.action in (ReviewAction.APPROVE, ReviewAction.EDIT)
 
 
 class AgentResult(BaseModel):
