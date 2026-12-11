@@ -8,7 +8,10 @@ data/*
 data/chroma/*
 !data/chroma/.gitkeep
 *.sqlite
+*.sqlite3
 *.db
+eval/eval_data/
+eval/eval_chroma/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/

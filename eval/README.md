@@ -52,7 +52,12 @@ saved to `eval/results/baseline.json`.
   predicted positives for precision) rather than a misleading 0.0.
 - **retrieval_hit_rate** -- whether a relevant chunk appears in the top-k
   retrieved results. Always `None` for the baseline, which has no
-  retrieval step; meaningful once the agent mode is implemented.
+  retrieval step. For `--mode agent`, this is a **self-reported proxy**:
+  "the grader LLM judged retrieval sufficient AND at least one chunk came
+  back" -- not a verified ground-truth label, since the eval cases don't
+  carry human-annotated "which doc is relevant" judgments. Treat it as a
+  rough signal the agent itself believes it found something, not proof it
+  found the right thing.
 - **groundedness_rate** -- fraction of replies the LLM-as-judge marked as
   fully supported by the retrieved context.
 - **avg_latency_seconds / avg_cost_usd / total_cost_usd** -- wall-clock

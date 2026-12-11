@@ -4,10 +4,11 @@ Keeping the client construction and the retry/validation logic here means no
 other module needs to know which provider is behind the OpenAI-compatible API.
 """
 
+import time
 from dataclasses import dataclass
 from typing import TypeVar
 
-from openai import OpenAI
+from openai import OpenAI, RateLimitError
 from pydantic import BaseModel, ValidationError
 
 from triage_agent.config import Settings, get_settings
@@ -45,6 +46,19 @@ def get_client(settings: Settings | None = None) -> OpenAI:
     return OpenAI(api_key=settings.groq_api_key, base_url=settings.groq_base_url)
 
 
+def _create_with_rate_limit_retry(
+    client: OpenAI, max_rate_limit_retries: int = 5, base_delay_seconds: float = 2.0, **kwargs
+):
+    """client.chat.completions.create(), retrying on 429s with exponential backoff."""
+    for attempt in range(max_rate_limit_retries + 1):
+        try:
+            return client.chat.completions.create(**kwargs)
+        except RateLimitError:
+            if attempt == max_rate_limit_retries:
+                raise
+            time.sleep(base_delay_seconds * (2**attempt))
+
+
 def call_structured(
     client: OpenAI,
     model: str,
@@ -58,13 +72,15 @@ def call_structured(
     Retries up to `max_retries` times if the model's output fails Pydantic
     validation, appending the validation error to the prompt so the model can
     correct itself. With `return_usage=True`, returns `(result, CallUsage)`
-    for the call that finally succeeded.
+    for the call that finally succeeded. Rate-limit (429) responses are
+    retried separately, with exponential backoff.
     """
     messages = [{"role": "user", "content": prompt}]
     last_error: ValidationError | None = None
 
     for attempt in range(max_retries + 1):
-        completion = client.chat.completions.create(
+        completion = _create_with_rate_limit_retry(
+            client,
             model=model,
             messages=messages,
             response_format={"type": "json_object"},

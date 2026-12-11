@@ -102,6 +102,10 @@ class GitHubClient:
         self.cache.set(cache_key, response.headers.get("ETag"), data)
         return data
 
+    def fetch_issue(self, repo: str, issue_number: int) -> dict[str, Any]:
+        """Fetch a single issue by number."""
+        return self._get(f"{GITHUB_API}/repos/{repo}/issues/{issue_number}")
+
     def fetch_issues(
         self, repo: str, state: str = "all", max_issues: int = 100
     ) -> list[dict[str, Any]]:

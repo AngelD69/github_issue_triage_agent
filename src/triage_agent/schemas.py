@@ -68,6 +68,21 @@ class DraftReply(BaseModel):
     suggested_labels: list[str] = Field(default_factory=list)
 
 
+class AgentDecision(str, Enum):
+    """What the graph itself concluded about a draft, before human review."""
+
+    READY_FOR_REVIEW = "ready_for_review"
+    NEEDS_HUMAN_REVIEW = "needs_human_review"
+    CANNOT_ANSWER = "cannot_answer"
+
+
+class TraceStep(BaseModel):
+    """One node's contribution to a run, for printing/debugging the graph."""
+
+    node: str
+    summary: str
+
+
 class ReviewDecision(BaseModel):
     """Human decision recorded after review."""
 

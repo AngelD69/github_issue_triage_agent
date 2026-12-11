@@ -206,3 +206,78 @@ new issue -> classify -> search docs -> grade results
   `confidence`) into the LangGraph pipeline using `llm.py` + `rag.py`, then
   add `--mode agent` to `eval/run_eval.py` and compare it against the
   baseline numbers above.
+
+### Phase 5 — Real agent graph (2026-12-11)
+- `schemas.py`: added `AgentDecision` (ready_for_review / needs_human_review
+  / cannot_answer) and `TraceStep` (node + summary) for printable traces.
+- `state.py` reworked to the agreed shape: `issue`, `classification`,
+  `query`, `retrieved_chunks`, `grade`, `retry_count`, `draft`, `decision`,
+  `trace`, `step_count` (a hard cap independent of `retry_count`).
+- Nodes renamed/rewritten with real LLM/RAG calls, replacing the stubs:
+  `classify`, `search_docs` (renamed from `search`), `grade_results`
+  (renamed from `grade`), a new `rewrite_query` node, `write_reply`
+  (renamed from `write`), `confidence_check` (renamed from `confidence`),
+  `finalize` (renamed from `review`, now logs one line per run to
+  `data/agent_runs.jsonl`, gitignored).
+- **Scope decision** (confirmed with the user): no duplicate-detection
+  node/search in this version -- `classify`'s `category=duplicate` guess
+  isn't cross-checked against `search_similar_issues`.
+- `write_reply`'s grounding guarantee: if `retrieved_chunks` is empty (even
+  after retries), it skips the LLM entirely and returns a deterministic
+  "cannot answer, flagging for a human" draft -- not left to a prompt to
+  self-restrain. When chunks exist, `cited_sources` is filled in code
+  directly from the chunks actually passed to the prompt, never from
+  LLM-generated text, so source URLs can't be hallucinated.
+- `graph.py` rewired: `classify -> search_docs -> grade_results`, then a
+  conditional (insufficient AND `retry_count < max_search_retries` AND
+  `step_count` under `max_steps_per_issue`) routes to `rewrite_query ->
+  search_docs` (looping) or on to `write_reply -> confidence_check ->
+  finalize -> END`. Settings are bound into each node once via
+  `functools.partial` at build time, not re-read per node call.
+- `github_client.py`: added `fetch_issue()` (single issue by number).
+- `llm.py`: added rate-limit (429) retry with exponential backoff inside
+  `call_structured`'s API call, separate from the existing
+  Pydantic-validation retry loop -- needed once real eval runs started
+  hitting the Groq free tier's 8000 TPM cap.
+- `src/triage_agent/run.py` added: `python -m triage_agent.run --issue-url
+  <url>` CLI. Fetches one real issue, runs the graph, prints the full
+  trace and the final draft/sources/decision. Never posts (DRAFT_ONLY).
+  Hit and fixed a real bug here: Windows' cp1252 console encoding crashed
+  on a Unicode character in one LLM reply -- fixed by reconfiguring stdout
+  to UTF-8 with `errors="replace"`.
+- Tests: `tests/test_nodes.py` rewritten for the new node set (LLM/RAG
+  mocked via `unittest.mock.patch` on each node's imported name);
+  `tests/test_graph.py` rewritten with three graph-level tests --
+  immediate-sufficient-retrieval, the retry loop stopping exactly at
+  `max_search_retries` (asserted via `search_docs` call count), and the
+  empty-retrieval -> `cannot_answer` path.
+- `eval/run_eval.py`: implemented `run_agent()` for real (`--mode agent`).
+  Wraps each node's `call_structured` with a cost tracker (via
+  `unittest.mock.patch` + `return_usage=True`) without touching node code;
+  `retrieval_hit_rate` is computed as a self-reported proxy (documented as
+  such in `eval/README.md`, since eval cases carry no human-labeled doc
+  relevance). After an agent run, if `baseline.json` exists, prints a
+  baseline-vs-agent comparison table.
+- Added `--repo`/`--out-dir` to `scripts/fetch_data.py` so a separate eval
+  corpus can be fetched without touching the live project's `data/`.
+- Ran the full real pipeline: fetched `pallets/click`'s docs/issues into
+  `eval/eval_data/`, built a dedicated Chroma index at `eval/eval_chroma/`
+  (418 doc chunks, 50 issue chunks), ran `eval/run_eval.py --mode agent
+  --split dev --chroma-dir eval/eval_chroma`, saved
+  `eval/results/v1_graph.json`. **baseline vs agent** (n=8):
+  classification_accuracy 0.125 vs 0.125 (unchanged -- expected, see
+  Phase 4's label-sparsity caveat), groundedness_rate **0.000 -> 0.375**
+  (RAG grounding working as intended), retrieval_hit_rate N/A -> 0.125,
+  avg_latency_seconds 8.6 -> 42.4 (multiple real LLM calls plus rate-limit
+  backoff), avg_cost_usd 0.001 -> 0.003.
+- Ran the CLI on two real `pallets/click` issues in DRAFT_ONLY mode:
+  issue #3875 (a nonsense "[rejected AI]" spam issue) correctly triggered
+  the retry loop before writing a reply; issue #3903 (a real atomic-file
+  bug report) was classified `bug` (confidence 0.98), used both retries,
+  and produced an honest, source-cited draft that explicitly says what the
+  docs don't cover, with decision `ready_for_review`. Nothing was posted
+  to GitHub either time.
+- All 63 tests pass; `ruff check .` and `ruff format --check .` clean.
+- Next: wire `api.py` (FastAPI webhook) and `dashboard.py` (Streamlit
+  review UI) to the real graph; consider adding the duplicate-check node
+  that was explicitly deferred this phase.

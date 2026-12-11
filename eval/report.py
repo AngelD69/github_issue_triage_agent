@@ -16,3 +16,11 @@ def metrics_to_markdown(title: str, metrics: dict[str, Any]) -> str:
     for name, value in metrics.items():
         lines.append(f"| {name} | {_fmt(value)} |")
     return "\n".join(lines)
+
+
+def comparison_markdown(baseline: dict[str, Any], agent: dict[str, Any]) -> str:
+    keys = list(dict.fromkeys([*baseline.keys(), *agent.keys()]))
+    lines = ["### baseline vs agent", "", "| Metric | baseline | agent |", "| --- | --- | --- |"]
+    for key in keys:
+        lines.append(f"| {key} | {_fmt(baseline.get(key))} | {_fmt(agent.get(key))} |")
+    return "\n".join(lines)

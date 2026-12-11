@@ -49,6 +49,16 @@ def test_fetch_issues_filters_pull_requests_and_paginates(draft_only_settings, t
     assert session.get.call_count == 2
 
 
+def test_fetch_issue_returns_single_issue(draft_only_settings, tmp_path):
+    session = MagicMock()
+    session.get.return_value = _response(200, {"number": 5, "title": "x"}, headers={"ETag": "e"})
+    client = _client(draft_only_settings, tmp_path, session)
+
+    issue = client.fetch_issue("owner/repo", 5)
+
+    assert issue == {"number": 5, "title": "x"}
+
+
 def test_fetch_issue_comments_caps_at_max_comments(draft_only_settings, tmp_path):
     session = MagicMock()
     comments = [{"id": n, "body": f"comment {n}"} for n in range(5)]

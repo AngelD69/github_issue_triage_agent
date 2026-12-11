@@ -14,19 +14,21 @@ from triage_agent.github_client import GitHubClient, GitHubError
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", default=None, help="Defaults to GITHUB_REPO from .env")
     parser.add_argument("--max-issues", type=int, default=100)
     parser.add_argument("--out-dir", type=Path, default=Path("data"))
     args = parser.parse_args()
 
     settings = get_settings()
-    if not settings.github_repo:
-        raise SystemExit("GITHUB_REPO is not set in .env")
+    repo = args.repo or settings.github_repo
+    if not repo:
+        raise SystemExit("No repo given: pass --repo, or set GITHUB_REPO in .env")
 
     client = GitHubClient(settings=settings)
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        issues = client.fetch_issues(settings.github_repo, state="all", max_issues=args.max_issues)
+        issues = client.fetch_issues(repo, state="all", max_issues=args.max_issues)
     except GitHubError as exc:
         raise SystemExit(f"Failed to fetch issues: {exc}") from exc
 
@@ -35,7 +37,7 @@ def main() -> None:
     print(f"Saved {len(issues)} issues to {issues_path}")
 
     try:
-        docs = client.fetch_docs(settings.github_repo)
+        docs = client.fetch_docs(repo)
     except GitHubError as exc:
         raise SystemExit(f"Failed to fetch docs: {exc}") from exc
 
