@@ -32,9 +32,9 @@ def test_should_retry_search_respects_max_retries(sample_state: TriageState):
 def test_write_collects_sources_from_retrieval(sample_state: TriageState):
     state = sample_state.model_copy(update=grade(sample_state))
     result = write(state)
-    assert result["draft"].sources == []
+    assert result["draft"].cited_sources == []
 
 
 def test_confidence_flags_human_review(sample_state: TriageState):
     result = confidence(sample_state)
-    assert result["confidence"].needs_human_review is True
+    assert result["needs_human_review"] is True

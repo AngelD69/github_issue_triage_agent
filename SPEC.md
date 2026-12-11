@@ -9,7 +9,7 @@ before anything is posted. The project must be measured with a real evaluation s
 - Python 3.11+, venv with uv or pip
 - LangGraph for the agent flow
 - Pydantic v2 for all structured data
-- LLM: Grok via xAI's OpenAI-compatible API (base URL https://api.x.ai/v1).
+- LLM: Groq, via its OpenAI-compatible API (base URL https://api.groq.com/openai/v1).
   Model name and base URL live in config only, so the provider can be swapped.
 - RAG: Chroma (local) + a local embedding model (sentence-transformers, bge-small)
 - GitHub REST API for issues and docs
@@ -85,3 +85,32 @@ new issue -> classify -> search docs -> grade results
 - Next: wire `scripts/smoke_llm.py` against the real Groq API once
   `GROQ_API_KEY` is provided and added to `.env`, then start replacing node
   stubs with real logic (classify first).
+
+### Phase 2 — Data models + GitHub client (2026-12-11)
+- `schemas.py` reworked to the agreed shapes: `Issue`, `IssueClassification`
+  (category: bug|question|feature|duplicate|other, confidence, short_reason),
+  `RetrievedChunk` (text, source_url, score), `RetrievalGrade` (is_sufficient,
+  reason, suggested_query), `DraftReply` (answer_markdown, cited_sources,
+  confidence, suggested_labels), `ReviewDecision`, and a new `AgentResult`
+  (final logged record: issue, classification, retrieved chunks, draft,
+  review). `state.py` and all node stubs updated to match.
+- `github_client.py` rewritten as a plain `requests`-based `GitHubClient`
+  (dropped the unused `pygithub` dependency in favor of `requests`, already
+  pinned): `fetch_issues` (paginated, filters out PRs, ETag-cached),
+  `fetch_docs` (README.md + docs/*.md, base64-decoded), `post_comment` /
+  `add_labels` (both raise `DraftOnlyError` unless called with
+  `approved=True` while `DRAFT_ONLY` is set), disk ETag cache under
+  `data/github_cache/`, clear `GitHubError` messages for 404s, rate limits,
+  and other HTTP failures.
+- `tests/test_github_client.py` added: `requests.Session` fully mocked, no
+  live network in the suite. Covers pagination, PR filtering, 304/ETag
+  reuse, 404 and rate-limit errors, docs fetch (including a missing docs/
+  folder), and every draft-only/approved permutation of posting.
+- `scripts/fetch_data.py` added: fetches issues + docs for `GITHUB_REPO`
+  into `data/issues.json` / `data/docs.json`.
+- All 27 tests pass; `ruff check .` clean.
+- `GITHUB_REPO` in `.env` is still the placeholder `owner/repo` — the real
+  target repo was never specified. Needed before `scripts/fetch_data.py` can
+  pull real data.
+- Next: once the target repo is set, run `scripts/fetch_data.py` for real,
+  then start on RAG ingestion (Chroma) over the fetched docs/issues.

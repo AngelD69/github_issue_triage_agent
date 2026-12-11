@@ -1,14 +1,14 @@
 import pytest
 from pydantic import ValidationError
 
-from triage_agent.schemas import Classification, IssueCategory
+from triage_agent.schemas import IssueCategory, IssueClassification
 
 
-def test_classification_rejects_out_of_range_priority():
+def test_classification_rejects_out_of_range_confidence():
     with pytest.raises(ValidationError):
-        Classification(category=IssueCategory.BUG, priority=6, reasoning="x")
+        IssueClassification(category=IssueCategory.BUG, confidence=1.5, short_reason="x")
 
 
-def test_classification_accepts_valid_priority():
-    c = Classification(category=IssueCategory.BUG, priority=3, reasoning="x")
-    assert c.priority == 3
+def test_classification_accepts_valid_confidence():
+    c = IssueClassification(category=IssueCategory.BUG, confidence=0.8, short_reason="x")
+    assert c.confidence == 0.8

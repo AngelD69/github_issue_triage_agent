@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock
 
 from triage_agent.llm import call_structured
-from triage_agent.schemas import Classification, IssueCategory
+from triage_agent.schemas import IssueCategory, IssueClassification
 
 
 def _mock_client(content: str) -> MagicMock:
@@ -15,8 +15,8 @@ def _mock_client(content: str) -> MagicMock:
 
 
 def test_call_structured_parses_valid_json():
-    valid_json = Classification(
-        category=IssueCategory.BUG, priority=4, reasoning="crash on launch"
+    valid_json = IssueClassification(
+        category=IssueCategory.BUG, confidence=0.9, short_reason="crash on launch"
     ).model_dump_json()
     client = _mock_client(valid_json)
 
@@ -24,20 +24,20 @@ def test_call_structured_parses_valid_json():
         client=client,
         model="llama-3.3-70b-versatile",
         prompt="classify this issue",
-        response_model=Classification,
+        response_model=IssueClassification,
     )
 
     assert result.category == IssueCategory.BUG
-    assert result.priority == 4
+    assert result.confidence == 0.9
     client.chat.completions.create.assert_called_once()
 
 
 def test_call_structured_retries_on_invalid_json_then_succeeds():
     client = MagicMock()
     bad_choice = MagicMock()
-    bad_choice.message.content = '{"category": "bug", "priority": 99, "reasoning": "x"}'
-    good_json = Classification(
-        category=IssueCategory.BUG, priority=2, reasoning="retried ok"
+    bad_choice.message.content = '{"category": "bug", "confidence": 99, "short_reason": "x"}'
+    good_json = IssueClassification(
+        category=IssueCategory.BUG, confidence=0.5, short_reason="retried ok"
     ).model_dump_json()
     good_choice = MagicMock()
     good_choice.message.content = good_json
@@ -51,18 +51,18 @@ def test_call_structured_retries_on_invalid_json_then_succeeds():
         client=client,
         model="llama-3.3-70b-versatile",
         prompt="classify this issue",
-        response_model=Classification,
+        response_model=IssueClassification,
         max_retries=2,
     )
 
-    assert result.priority == 2
+    assert result.confidence == 0.5
     assert client.chat.completions.create.call_count == 2
 
 
 def test_call_structured_raises_after_exhausting_retries():
     client = MagicMock()
     bad_choice = MagicMock()
-    bad_choice.message.content = '{"category": "bug", "priority": 99, "reasoning": "x"}'
+    bad_choice.message.content = '{"category": "bug", "confidence": 99, "short_reason": "x"}'
     client.chat.completions.create.return_value = MagicMock(choices=[bad_choice])
 
     try:
@@ -70,10 +70,10 @@ def test_call_structured_raises_after_exhausting_retries():
             client=client,
             model="llama-3.3-70b-versatile",
             prompt="classify this issue",
-            response_model=Classification,
+            response_model=IssueClassification,
             max_retries=1,
         )
         assert False, "expected ValidationError"
     except Exception as exc:
-        assert "priority" in str(exc)
+        assert "confidence" in str(exc)
     assert client.chat.completions.create.call_count == 2

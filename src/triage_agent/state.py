@@ -1,13 +1,13 @@
 """The LangGraph state threaded through every node in the triage graph."""
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from triage_agent.schemas import (
-    Classification,
-    ConfidenceCheck,
     DraftReply,
-    GradedResult,
     Issue,
+    IssueClassification,
+    RetrievalGrade,
+    RetrievedChunk,
     ReviewDecision,
 )
 
@@ -18,8 +18,9 @@ class TriageState(BaseModel):
     issue: Issue
     query: str = ""
     search_attempts: int = 0
-    classification: Classification | None = None
-    retrieval: GradedResult | None = None
+    classification: IssueClassification | None = None
+    retrieved_chunks: list[RetrievedChunk] = Field(default_factory=list)
+    grade: RetrievalGrade | None = None
     draft: DraftReply | None = None
-    confidence: ConfidenceCheck | None = None
+    needs_human_review: bool = True
     review: ReviewDecision | None = None

@@ -7,9 +7,9 @@ from pydantic import BaseModel, Field
 
 class IssueCategory(str, Enum):
     BUG = "bug"
-    FEATURE_REQUEST = "feature_request"
     QUESTION = "question"
-    DOCUMENTATION = "documentation"
+    FEATURE = "feature"
+    DUPLICATE = "duplicate"
     OTHER = "other"
 
 
@@ -22,50 +22,56 @@ class Issue(BaseModel):
     author: str
     repo: str
     labels: list[str] = Field(default_factory=list)
+    state: str = "open"
+    url: str = ""
 
 
-class Classification(BaseModel):
+class IssueClassification(BaseModel):
     """Output of the classify node."""
 
     category: IssueCategory
-    priority: int = Field(ge=1, le=5, description="1 = low, 5 = urgent")
-    reasoning: str
+    confidence: float = Field(ge=0.0, le=1.0)
+    short_reason: str
 
 
-class RetrievedDoc(BaseModel):
+class RetrievedChunk(BaseModel):
     """A single retrieved chunk from Chroma."""
 
-    source: str
-    content: str
+    text: str
+    source_url: str
     score: float = Field(ge=0.0, le=1.0)
 
 
-class GradedResult(BaseModel):
+class RetrievalGrade(BaseModel):
     """Output of the grade node: whether retrieval was good enough."""
 
-    docs: list[RetrievedDoc]
     is_sufficient: bool
     reason: str
+    suggested_query: str | None = None
 
 
 class DraftReply(BaseModel):
     """Output of the write node: a grounded draft reply with its sources."""
 
-    body: str
-    sources: list[str]
+    answer_markdown: str
+    cited_sources: list[str] = Field(default_factory=list)
+    confidence: float = Field(ge=0.0, le=1.0)
     suggested_labels: list[str] = Field(default_factory=list)
-
-
-class ConfidenceCheck(BaseModel):
-    """Output of the confidence node."""
-
-    score: float = Field(ge=0.0, le=1.0)
-    needs_human_review: bool
 
 
 class ReviewDecision(BaseModel):
     """Human decision recorded after review."""
 
     approved: bool
-    edited_body: str | None = None
+    edited_markdown: str | None = None
     reviewer: str
+
+
+class AgentResult(BaseModel):
+    """Final logged record for one issue run through the pipeline."""
+
+    issue: Issue
+    classification: IssueClassification
+    retrieved: list[RetrievedChunk] = Field(default_factory=list)
+    draft: DraftReply
+    review: ReviewDecision | None = None
