@@ -1,0 +1,42 @@
+[
+  {
+    "thread_id": "demo--pallets--click--issue-3903",
+    "repo": "pallets/click",
+    "issue_number": 3903,
+    "title": "Atomic file writes fail intermittently on network filesystems",
+    "classification": {
+      "category": "bug",
+      "confidence": 0.98,
+      "short_reason": "Reporter shows a reproducible traceback from click's atomic-write path on an NFS mount."
+    },
+    "draft": {
+      "answer_markdown": "Thanks for the detailed report and reproduction steps.\n\nFrom the docs on file handling, `click`'s `LazyFile`/atomic-save path writes to a temporary file and renames it into place, which assumes the rename is atomic on the underlying filesystem. On some network filesystems (NFS in particular) that assumption doesn't hold, which matches the intermittent failures you're seeing.\n\nThe documentation doesn't currently call out network-filesystem caveats for atomic writes, so I can't point you to an official workaround from the docs alone. A maintainer would need to confirm whether a non-atomic fallback is supported or planned.\n\nFlagging this for a maintainer to confirm, since the docs don't cover the NFS case explicitly.",
+      "cited_sources": [
+        "https://github.com/pallets/click/blob/main/docs/options.md#file-arguments"
+      ],
+      "confidence": 0.2,
+      "suggested_labels": ["bug"]
+    },
+    "agent_decision": "needs_human_review"
+  },
+  {
+    "thread_id": "demo--pallets--click--issue-3999",
+    "repo": "pallets/click",
+    "issue_number": 3999,
+    "title": "How do I show a default value in --help for an option?",
+    "classification": {
+      "category": "question",
+      "confidence": 0.95,
+      "short_reason": "Asks how to use an existing documented feature, not reporting a bug."
+    },
+    "draft": {
+      "answer_markdown": "You can show an option's default in `--help` by passing `show_default=True` to `click.option()`:\n\n```python\n@click.option(\"--name\", default=\"world\", show_default=True)\n```\n\nThis will render as `--name TEXT  [default: world]` in the help text. If you want the same behavior for every option, you can also set it at the `Context` level.\n\nSource: the Options section of the docs.",
+      "cited_sources": [
+        "https://github.com/pallets/click/blob/main/docs/options.md#values-from-environment-variables"
+      ],
+      "confidence": 0.85,
+      "suggested_labels": ["question"]
+    },
+    "agent_decision": "ready_for_review"
+  }
+]

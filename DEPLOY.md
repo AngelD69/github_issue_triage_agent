@@ -62,16 +62,23 @@ and safe to share: nobody can make it call Groq or GitHub through the UI.
 
 ## 2. Hugging Face Spaces (Streamlit dashboard)
 
-This repo's root `README.md` carries the Space config in its YAML
-frontmatter (`sdk: streamlit`, `app_file: src/triage_agent/dashboard.py`),
-so the whole repo can be pushed as-is to a new Space:
+`deploy/huggingface_space/` is a small, self-contained folder (its own
+`Dockerfile`, `app.py`, `requirements.txt`, `README.md` with the Space
+card frontmatter) -- deliberately separate from the repo root, since the
+root already has its own `Dockerfile` for Render's FastAPI backend, and
+Hugging Face's Docker SDK always looks for a `Dockerfile` at the Space's
+own repo root. Pushing the whole monorepo would make the two collide.
+`app.py` is a copy of `src/triage_agent/dashboard.py`, not an import of
+it -- this folder can't reach anything outside itself once pushed. If you
+change one, change the other.
 
-1. Create a Space at huggingface.co (SDK: Streamlit; hardware: free CPU
-   basic is enough).
-2. Add it as a git remote and push this repo:
+1. Create a Space at huggingface.co: SDK **Docker**, hardware free CPU
+   basic.
+2. Add it as a git remote, then push *just this subfolder* as the
+   Space's repo root with `git subtree push`:
    ```bash
    git remote add space https://huggingface.co/spaces/<you>/<space-name>
-   git push space main
+   git subtree push --prefix=deploy/huggingface_space space main
    ```
 3. In the Space's **Settings -> Variables and secrets**, set one of:
    - `TRIAGE_DEMO_MODE=true` -- no other variable needed. The dashboard
@@ -83,9 +90,10 @@ so the whole repo can be pushed as-is to a new Space:
      real pending drafts). Also set `TRIAGE_REVIEWER_KEY` to the same
      value as the backend's `REVIEWER_API_KEY`, or every `/drafts` call
      will get a `401`.
-4. The Space installs only `requirements.txt` (`streamlit`, `requests`) --
-   it never installs `chromadb`/`sentence-transformers`/`langgraph`, so cold
-   start is fast (a few seconds).
+4. The Space's own `requirements.txt` only has `streamlit` and
+   `requests` -- it never installs `chromadb`/`sentence-transformers`/
+   `langgraph`, so cold start is fast (a few seconds), and its own
+   `Dockerfile` has nothing to do with Render's.
 
 ## Every environment variable, in one place
 

@@ -1,9 +1,0 @@
-# Minimal dependencies for the Hugging Face Space (Streamlit dashboard only).
-# The Space's build uses this file, not pyproject.toml, and dashboard.py
-# intentionally never imports triage_agent -- it only talks to the FastAPI
-# backend over HTTP (or reads demo/sample_drafts.json in demo mode) -- so it
-# does not need langgraph, chromadb, sentence-transformers, or openai. This
-# keeps the Space's cold start fast. The real project still installs from
-# pyproject.toml (`make install`); this file is deploy-only.
-streamlit==1.68.0
-requests==2.34.2

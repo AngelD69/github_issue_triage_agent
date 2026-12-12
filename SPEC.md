@@ -521,5 +521,59 @@ new issue -> classify -> search docs -> grade results
   reply to the user (not duplicated here) -- covers the reviewer-key gap
   above (fixed), the unverified Docker build, Render free-tier disk
   persistence, Groq's daily cap, and the eval ground-truth caveats.
-- Nothing from Phase 7 or Phase 8 has been committed yet (per rule 11,
-  git commit/push is left to the user).
+- Phase 7/8 work committed and pushed (user ran commit/push directly,
+  per rule 11) as `c9861b3`. Real deploys followed in the same session:
+
+### Phase 8 follow-up -- real deploys (2026-12-12)
+- **Render deploy, attempt 1: failed.** `start_api.sh` ran
+  `fetch_data.py`/`build_index.py` *before* starting uvicorn, so Render's
+  health check saw "no open ports detected" during the slow cold start,
+  then the build step itself hit "Out of memory (used over 512Mi)" and
+  the instance crash-looped. **Fixed:** moved the index build into
+  `api.py`'s `lifespan` handler, started in a background `threading.Thread`
+  only after uvicorn has already bound its port; progress/failure is now
+  visible on `/health` as `index_build_status`. Also switched `api.py`
+  from the deprecated `@app.on_event("startup")` to the `lifespan=`
+  context-manager form while at it. This surfaced a second, unrelated
+  test-isolation bug: `REVIEWER_API_KEY` now being a real value in the
+  local `.env` (added for this deploy) was leaking into
+  `tests/test_api.py` tests that don't override it explicitly, causing
+  false `401`s locally -- extended the existing `GROQ_API_KEY`
+  test-isolation autouse fixture in `tests/conftest.py` to also
+  neutralize `REVIEWER_API_KEY`. 113 tests pass; pushed as `155d770`;
+  CI green. User confirmed the redeploy succeeded without the OOM
+  recurring (the single-doc test repo's index build was apparently light
+  enough) -- flagged to the user as still a real structural risk for a
+  bigger repo (torch + sentence-transformers + chromadb together commonly
+  need more than 512MB regardless of fix; upgrading the Render plan is
+  the reliable answer if it recurs).
+- Hit a transient `502 Bad Gateway` right after that deploy; user
+  reported it resolved itself before full diagnosis (no root cause
+  confirmed either way -- likely just the tail of the cold start).
+- **Hugging Face Space SDK picker didn't show "Streamlit" in the user's
+  UI** (only Gradio/Static/Docker were visible to them). Rather than
+  pushing the whole monorepo as a Docker-SDK Space -- which would
+  collide with the repo root's existing `Dockerfile` (Render's FastAPI
+  backend; HF's Docker SDK always expects a root-level `Dockerfile`) --
+  built a separate, self-contained `deploy/huggingface_space/` folder:
+  its own `Dockerfile` (python:3.11-slim, installs just
+  `streamlit`+`requests`, runs on port 7860), `app.py` (a deliberate copy
+  of `src/triage_agent/dashboard.py`, not an import -- this folder is
+  pushed to the Space as an isolated git root via `git subtree push
+  --prefix=deploy/huggingface_space`, so it can't reach anything outside
+  itself), its own `demo/sample_drafts.json` copy, and a `README.md` with
+  the Space card frontmatter (`sdk: docker`, `app_port: 7860`). Removed
+  the now-wrong Streamlit-SDK frontmatter block from the main repo's root
+  `README.md` and deleted the now-unused root `requirements.txt` (both
+  were from the original "push the whole repo" plan). Added
+  `tests/test_huggingface_space_app.py` (same `AppTest` smoke-test
+  pattern as `tests/test_dashboard.py`) to catch future drift between the
+  two copies. `DEPLOY.md` updated with the `git subtree push` steps.
+  Verified locally (not via Docker -- Docker Desktop's daemon isn't
+  running in this environment, same gap as the earlier unverified
+  Render Dockerfile): ran `streamlit run app.py` directly from
+  `deploy/huggingface_space/` with `TRIAGE_DEMO_MODE=true`, got a real
+  `200` on `http://localhost:8502`. 113 tests pass; ruff clean.
+  **Not yet pushed to an actual HF Space** -- next step is the user
+  creating the Docker-SDK Space and running the `git subtree push`
+  command from `DEPLOY.md`.

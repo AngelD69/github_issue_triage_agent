@@ -1,13 +1,3 @@
----
-title: GitHub Issue Triage Agent
-emoji: 🏷️
-colorFrom: blue
-colorTo: indigo
-sdk: streamlit
-app_file: src/triage_agent/dashboard.py
-pinned: false
----
-
 # GitHub Issue Triage Agent
 
 An agent that reads new GitHub issues, classifies them, searches the
