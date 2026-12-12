@@ -18,9 +18,20 @@ def metrics_to_markdown(title: str, metrics: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def comparison_markdown(baseline: dict[str, Any], agent: dict[str, Any]) -> str:
+def comparison_markdown(
+    baseline: dict[str, Any],
+    agent: dict[str, Any],
+    *,
+    left_label: str = "baseline",
+    right_label: str = "agent",
+) -> str:
     keys = list(dict.fromkeys([*baseline.keys(), *agent.keys()]))
-    lines = ["### baseline vs agent", "", "| Metric | baseline | agent |", "| --- | --- | --- |"]
+    lines = [
+        f"### {left_label} vs {right_label}",
+        "",
+        f"| Metric | {left_label} | {right_label} |",
+        "| --- | --- | --- |",
+    ]
     for key in keys:
         lines.append(f"| {key} | {_fmt(baseline.get(key))} | {_fmt(agent.get(key))} |")
     return "\n".join(lines)

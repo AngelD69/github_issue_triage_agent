@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     max_steps_per_issue: int = 10
 
     github_webhook_secret: str = ""
+    reviewer_api_key: str = ""  # shared secret for GET/POST /drafts*; see api.py
     checkpoint_db_path: str = "./data/checkpoints.sqlite"
     pending_drafts_path: str = "./data/pending_drafts.json"
     max_issue_chars: int = 20_000

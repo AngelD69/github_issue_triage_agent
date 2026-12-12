@@ -23,7 +23,9 @@ from triage_agent.checkpoint import get_sqlite_checkpointer, make_thread_id
 from triage_agent.config import Settings, get_settings
 from triage_agent.graph import build_graph
 from triage_agent.guardrails import GuardrailViolation
+from triage_agent.llm import MissingAPIKeyError
 from triage_agent.logging_config import get_logger
+from triage_agent.observability import traced_run
 from triage_agent.schemas import Issue, ReviewAction
 from triage_agent.state import TriageState
 
@@ -62,6 +64,21 @@ def _save_pending(settings: Settings, pending: dict[str, dict[str, Any]]) -> Non
     path.write_text(json.dumps(pending), encoding="utf-8")
 
 
+def require_reviewer_key(settings: Settings, x_reviewer_key: str | None) -> None:
+    """Guard /drafts* with a shared secret, since thread_ids are predictable
+    (`repo--issue-N`) and these endpoints read/submit real review decisions.
+
+    If REVIEWER_API_KEY isn't set, this is a no-op (keeps local dev/tests
+    friction-free) -- but DEPLOY.md calls out that any public deployment
+    must set it, since an unauthenticated caller could otherwise list every
+    pending draft or fake an approve/edit/reject for any issue it can guess.
+    """
+    if not settings.reviewer_api_key:
+        return
+    if not x_reviewer_key or not hmac.compare_digest(x_reviewer_key, settings.reviewer_api_key):
+        raise HTTPException(status_code=401, detail="Missing or invalid X-Reviewer-Key")
+
+
 def verify_github_signature(payload_body: bytes, signature_header: str | None, secret: str) -> None:
     """Verify GitHub's X-Hub-Signature-256 HMAC header. Raises HTTPException on failure."""
     if not secret:
@@ -90,9 +107,20 @@ def _issue_from_webhook_payload(payload: dict[str, Any], repo: str) -> Issue:
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    """Liveness check."""
-    return {"status": "ok"}
+def health() -> dict[str, Any]:
+    """Liveness check, plus a config summary so a cold-started deploy can be
+    diagnosed from this endpoint alone (never returns secret values, only
+    whether each is set)."""
+    settings = get_settings()
+    return {
+        "status": "ok",
+        "draft_only": settings.draft_only,
+        "groq_api_key_set": bool(settings.groq_api_key),
+        "github_token_set": bool(settings.github_token),
+        "github_webhook_secret_set": bool(settings.github_webhook_secret),
+        "reviewer_api_key_set": bool(settings.reviewer_api_key),
+        "github_repo": settings.github_repo or None,
+    }
 
 
 @app.post("/webhook/github")
@@ -115,12 +143,18 @@ async def github_webhook(
     graph = get_graph(settings)
     config = {"configurable": {"thread_id": thread_id}}
     try:
-        state = graph.invoke(TriageState(issue=issue), config=config)
+        with traced_run(settings, repo=repo, issue_number=issue.number) as trace:
+            state = graph.invoke(TriageState(issue=issue), config=config)
+            if state.get("classification"):
+                trace.add_tag(f"category-{state['classification'].category.value}")
     except GuardrailViolation as exc:
         logger.warning(
             "guardrail blocked issue", extra={"thread_id": thread_id, "reason": str(exc)}
         )
         return {"status": "blocked", "reason": str(exc)}
+    except MissingAPIKeyError as exc:
+        logger.error("missing API key", extra={"thread_id": thread_id, "reason": str(exc)})
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     pending = _load_pending(settings)
     pending[thread_id] = {"repo": repo, "issue_number": issue.number, "title": issue.title}
@@ -132,9 +166,10 @@ async def github_webhook(
 
 
 @app.get("/drafts")
-def list_drafts() -> list[dict[str, Any]]:
+def list_drafts(x_reviewer_key: str | None = Header(default=None)) -> list[dict[str, Any]]:
     """List runs currently paused at human_review, with their draft for display."""
     settings = get_settings()
+    require_reviewer_key(settings, x_reviewer_key)
     graph = get_graph(settings)
     pending = _load_pending(settings)
 
@@ -168,9 +203,14 @@ class DecisionRequest(BaseModel):
 
 
 @app.post("/drafts/{thread_id}/decision")
-def submit_decision(thread_id: str, decision: DecisionRequest) -> dict[str, Any]:
+def submit_decision(
+    thread_id: str,
+    decision: DecisionRequest,
+    x_reviewer_key: str | None = Header(default=None),
+) -> dict[str, Any]:
     """Submit a human ReviewDecision, resuming the paused run."""
     settings = get_settings()
+    require_reviewer_key(settings, x_reviewer_key)
     graph = get_graph(settings)
     config = {"configurable": {"thread_id": thread_id}}
 
@@ -178,7 +218,10 @@ def submit_decision(thread_id: str, decision: DecisionRequest) -> dict[str, Any]
     if not snapshot.next:
         raise HTTPException(status_code=404, detail="No pending review for this thread_id")
 
-    state = graph.invoke(Command(resume=decision.model_dump()), config=config)
+    issue = snapshot.values["issue"]
+    with traced_run(settings, repo=issue.repo, issue_number=issue.number) as trace:
+        state = graph.invoke(Command(resume=decision.model_dump()), config=config)
+        trace.add_tag(f"review-{decision.action.value}")
 
     pending = _load_pending(settings)
     pending.pop(thread_id, None)

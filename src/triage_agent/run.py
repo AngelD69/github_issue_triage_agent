@@ -20,6 +20,7 @@ from triage_agent.checkpoint import get_sqlite_checkpointer, make_thread_id
 from triage_agent.config import get_settings
 from triage_agent.github_client import GitHubClient
 from triage_agent.graph import build_graph
+from triage_agent.observability import traced_run
 from triage_agent.schemas import Issue
 from triage_agent.state import TriageState
 
@@ -95,20 +96,24 @@ def main() -> None:
     thread_config = {"configurable": {"thread_id": make_thread_id(repo, issue_number)}}
     graph = build_graph(settings=settings, checkpointer=get_sqlite_checkpointer(settings))
 
-    if args.decision:
-        if not args.reviewer:
-            raise SystemExit("--reviewer is required with --decision")
-        resume = {
-            "action": args.decision,
-            "reviewer": args.reviewer,
-            "edited_markdown": args.edited_markdown,
-        }
-        final_state = graph.invoke(Command(resume=resume), config=thread_config)
-    else:
-        client = GitHubClient(settings=settings)
-        raw_issue = client.fetch_issue(repo, issue_number)
-        issue = issue_from_github_json(raw_issue, repo)
-        final_state = graph.invoke(TriageState(issue=issue), config=thread_config)
+    with traced_run(settings, repo=repo, issue_number=issue_number) as trace:
+        if args.decision:
+            if not args.reviewer:
+                raise SystemExit("--reviewer is required with --decision")
+            resume = {
+                "action": args.decision,
+                "reviewer": args.reviewer,
+                "edited_markdown": args.edited_markdown,
+            }
+            final_state = graph.invoke(Command(resume=resume), config=thread_config)
+        else:
+            client = GitHubClient(settings=settings)
+            raw_issue = client.fetch_issue(repo, issue_number)
+            issue = issue_from_github_json(raw_issue, repo)
+            final_state = graph.invoke(TriageState(issue=issue), config=thread_config)
+
+        if final_state.get("classification"):
+            trace.add_tag(f"category-{final_state['classification'].category.value}")
 
     _print_trace(final_state)
     _print_result(final_state)

@@ -348,3 +348,178 @@ new issue -> classify -> search docs -> grade results
 - Next: Streamlit review dashboard (`dashboard.py`) as a UI over
   `GET /drafts` / `POST /drafts/{id}/decision`; the duplicate-check node
   is still deferred.
+
+### Phase 7 — Observability + eval-driven improvement (2026-12-11, IN PROGRESS)
+- **Langfuse (`observability.py`, new):** `get_langfuse_client(settings)`
+  returns `None` when `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` aren't
+  set -- the user doesn't have a Langfuse project yet, so every piece of
+  this integration is designed to be a true no-op until keys exist, and
+  is tested that way (mocked client, never a real network call).
+  `traced_run(settings, repo, issue_number)` opens one trace per graph
+  run (tag `issue-<number>`, plus `category-<cat>` added once known --
+  trace-level tags only live on the root observation, so they're set via
+  the handle returned by `traced_run`, not from inside a node).
+  `traced_node(node_fn, name, settings)` wraps a node as one Langfuse
+  span (input/output/latency/errors); decided once at `build_graph()`
+  time, so an untraced run pays zero overhead. `llm.call_structured`
+  gained a nested Langfuse **generation** span per real LLM call (model,
+  usage, cost). Verified node-span nesting is correct for a synchronous
+  `graph.invoke()` with a throwaway OTel `InMemorySpanExporter` test
+  (parent/child spans matched expectations) before wiring the real
+  client in. Wired into `run.py`, `api.py`, `eval/run_eval.py`.
+  **Known limitation:** a run that pauses at `human_review` and resumes
+  from a *different* process (the normal API flow) becomes two separate
+  Langfuse traces, not one continuous trace -- stitching them via a
+  shared `trace_id` across the interrupt boundary was out of scope this
+  phase.
+- **Eval -> Langfuse (`eval/langfuse_push.py`, new):** after a
+  `run_eval.py` run, pushes each case as a dataset item to a
+  `triage-<split>` Langfuse dataset (creating it if missing) and logs
+  per-case scores (`classification_correct`, `groundedness`,
+  `retrieval_hit`, `cost_usd`, `latency_seconds`), linked to that case's
+  trace via `trace_id` when `run_agent`/`run_baseline` wrapped it in
+  `traced_run`. No-op without Langfuse keys, same as everything else.
+- `eval/run_eval.py` / `eval/report.py`: added `--out-name` (so a tuning
+  iteration can save `v2_*.json` instead of overwriting `v1_graph.json`)
+  and `--compare-to` (compare against any prior results file, not just
+  `baseline.json`); `comparison_markdown()` now takes `left_label`/
+  `right_label` instead of hardcoding "baseline"/"agent".
+- **Failure analysis on dev (n=8, real run against `pallets/click`,
+  `eval/results/v1_graph.json`):** classification_accuracy 0.125,
+  retrieval_hit_rate 0.125, groundedness_rate 0.250. Identified 3 failure
+  patterns and proposed a fix for each:
+  1. Wrong category (7/8) -- but `true_category` is `other` for all 8
+     dev cases (the labeling heuristic's fallback on this sparsely-
+     labeled repo), so this may be measuring eval-data quality more than
+     agent quality. Proposed: improve the labeling heuristic, or swap
+     repos. **Not yet applied** (not selected this round).
+  2. Weak retrieval -- 7/8 cases exhaust both search retries and the
+     grader still says insufficient, at high latency/cost (38-62s/case)
+     for no payoff. Root cause found: `grade_results`'s prompt (which
+     produces `suggested_query`) never saw the original issue text --
+     only the current query string and the already-weak chunks -- so it
+     could only reword its own query, never pull new technical terms
+     from the issue. **Applied**: `grade_results.py` now includes the
+     issue title/body (delimited via `guardrails.wrap_untrusted`, same
+     anti-injection pattern as `classify`/`write_reply`) and explicitly
+     instructs the model to extract literal function/class names, error
+     messages, and flag names from the issue when proposing a better
+     query.
+  3. Ungrounded replies still reaching `ready_for_review` (6/8) --
+     `write_reply` only hard-blocks on *empty* chunks, not on
+     `grade.is_sufficient is False`. Proposed: structurally force
+     `NEEDS_HUMAN_REVIEW` when the grader already flagged retrieval as
+     weak, rather than trusting the LLM's self-reported confidence.
+     **Not yet applied** (not selected this round).
+- User selected fix #2 (`grade_results` rewrite-query grounding) to
+  apply this round. Implemented, all 106 tests pass, `ruff` clean.
+  Backed up the pre-fix dev results as
+  `eval/results/v1_graph_before_rewrite_fix.json` before rerunning.
+- **Blocked on Groq's daily token cap** (`200000 TPD`, ~197,859 already
+  used today across this session's eval/CLI runs) while rerunning the
+  dev eval to measure the fix: the rerun crashed partway through
+  (`grade_results`, case 2 of 8) with `openai.RateLimitError` on tokens
+  per day, not per minute -- a different limit than the 429 retry logic
+  in `llm.py` already handles (that's TPM backoff; TPD needs waiting for
+  the daily window to roll over, which retrying immediately can't fix).
+  No new results were saved; `eval/results/v1_graph.json` still holds the
+  **pre-fix** numbers (classification_accuracy 0.125, retrieval_hit_rate
+  0.125, groundedness_rate 0.250 -- same as the failure-analysis numbers
+  above). User chose to stop for the day and resume tomorrow once the
+  quota resets, rather than add credits or switch to a smaller model.
+- **Resumed 2026-12-12.** Reran `eval/run_eval.py --mode agent --split dev
+  --out-name v2_rewrite_query.json --compare-to
+  v1_graph_before_rewrite_fix.json`: fix #2 (grounding the rewrite-query
+  prompt) produced **no measurable change** on this n=8 dev set --
+  classification_accuracy, retrieval_hit_rate, and groundedness_rate are
+  all identical before/after; latency and cost went *up* (46s -> 66s/case,
+  $0.0027 -> $0.0032/case avg). Judged this sample too small and the
+  label-quality issue (fix #1) too dominant to productively chase fix #1
+  or fix #3 further this round; stopped tuning rather than overfit to
+  n=8 noise. Full writeup in `eval/RESULTS.md`.
+- Ran `--split heldout` once each for baseline (succeeded:
+  classification_accuracy 0.250, groundedness_rate 0.000, n=4) and agent
+  (did **not** succeed after three attempts, each stopped partway through
+  a different case by Groq's daily token cap, 198,566 -> 198,878 ->
+  199,285 of 200,000 TPD used across this session). Stopped retrying
+  rather than keep burning an already near-exhausted daily budget for no
+  result; reported this honestly in `eval/RESULTS.md` rather than
+  fabricate a number. `eval/results/baseline_heldout.json` exists;
+  `eval/results/agent_heldout.json` does not yet. Rerunning the single
+  command in `eval/RESULTS.md`'s "Final numbers" section once the quota
+  resets will fill it in without needing a second "real" heldout read,
+  since no agent output from heldout has been seen yet.
+- Phase 7's two remaining deliverables are done: `eval/RESULTS.md` (with
+  the caveat above) and this log entry.
+
+### Phase 8 -- Dashboard, deployment, demo mode, CI, final review (2026-12-12)
+- **Streamlit dashboard** (`src/triage_agent/dashboard.py`, replacing the
+  Phase 1 stub): three tabs -- Pending review (issue/classification/cited
+  sources/editable draft + approve/edit/reject, calling
+  `POST /drafts/{id}/decision`, same contract as the CLI's `--decision`
+  flag), Past decisions (reads `data/agent_runs.jsonl`), Eval scores
+  (reads `eval/results/*.json`). Deliberately imports nothing from
+  `triage_agent` -- it only ever talks to the FastAPI backend over HTTP,
+  so the dashboard process itself never needs an LLM/GitHub key.
+- **Demo mode** (`TRIAGE_DEMO_MODE=true`): serves two canned sample drafts
+  from `demo/sample_drafts.json` instead of calling the API; approve/
+  edit/reject are fully interactive (mutate `st.session_state`) but never
+  call an LLM or post anywhere. Lets a visitor try the UI with zero keys.
+- **Security finding, fixed, not just logged:** `GET /drafts` and
+  `POST /drafts/{id}/decision` had no access control at all, and
+  thread_ids are predictable (`repo--issue-N`) -- anyone reaching a
+  deployed API could list every pending draft or submit a fake
+  approve/edit/reject for any guessable issue number. Added
+  `REVIEWER_API_KEY` (config.py) + `require_reviewer_key()` in `api.py`
+  (checked via `hmac.compare_digest`, same pattern as the webhook
+  signature check), a no-op when unset (keeps local dev/tests
+  friction-free) but called out in `DEPLOY.md` as required for any public
+  deploy. Dashboard sends it as `X-Reviewer-Key` via `TRIAGE_REVIEWER_KEY`.
+  `/health` now also reports which of the security-relevant keys are set
+  (never their values) -- a cold-started deploy can be diagnosed from
+  that one endpoint instead of a cryptic downstream 401/500.
+- **Clear missing-key errors:** `llm.get_client()` now raises
+  `MissingAPIKeyError` immediately when `GROQ_API_KEY` is unset, instead
+  of letting every call fail later with an opaque provider 401; `api.py`'s
+  webhook handler catches it and returns a `503` with the same message.
+- **Deployment config:** root `Dockerfile` + `scripts/start_api.sh`
+  (Render/Docker entrypoint for the FastAPI backend -- rebuilds the Chroma
+  index from `GITHUB_REPO` on cold start if missing, since Render's free
+  tier has no persistent disk) + `render.yaml` blueprint (every env var
+  listed, secrets marked `sync: false`). Root `requirements.txt`
+  (streamlit + requests only) and a Hugging Face Space YAML frontmatter
+  block at the top of `README.md` (`sdk: streamlit`, `app_file:
+  src/triage_agent/dashboard.py`) let the whole repo be pushed as-is to a
+  Space for the dashboard. `DEPLOY.md` documents both deploys end to end
+  and lists every environment variable in one table.
+  **Not verified end-to-end:** `docker build` succeeded locally, but
+  Docker Desktop's daemon wasn't actually running in this environment, so
+  the image was never actually built or run as a container here (the
+  earlier "success" was a false positive from a piped command masking the
+  real connection error) -- Dockerfile/start_api.sh are syntax-checked and
+  reasoned through, not container-tested. Flagged in the final review
+  below.
+- **CI** (`.github/workflows/ci.yml`): `ruff check`, `ruff format --check`,
+  `pytest -q` on push/PR to `main`. No secrets needed -- every test mocks
+  the Groq client, GitHub's REST API, and Chroma/embeddings.
+- `eval/RESULTS.md` written (final numbers section has the heldout
+  caveat above). `README.md` rewritten: one-paragraph summary, a mermaid
+  architecture diagram, the tech-stack table, a results summary pointing
+  at `eval/RESULTS.md`, limitations, and a ~2-minute demo script.
+  `USAGE.md` (written earlier this session, before this request) and the
+  new `DEPLOY.md` are both linked from it.
+- Tests: `tests/test_dashboard.py` (3 tests, via Streamlit's
+  `AppTest` harness, demo mode only -- no live API/LLM calls) and a new
+  reviewer-key test in `tests/test_api.py`. 112 tests pass; `ruff check`
+  and `ruff format --check` clean.
+- Verified live, not just via mocks: ran the real FastAPI backend +
+  dashboard together locally earlier in this session's predecessor state;
+  this session additionally started the dashboard in demo mode
+  standalone (`TRIAGE_DEMO_MODE=true streamlit run ...`) and confirmed it
+  serves `200` on a real HTTP request.
+- Final security/cost/reliability review: see the end of this session's
+  reply to the user (not duplicated here) -- covers the reviewer-key gap
+  above (fixed), the unverified Docker build, Render free-tier disk
+  persistence, Groq's daily cap, and the eval ground-truth caveats.
+- Nothing from Phase 7 or Phase 8 has been committed yet (per rule 11,
+  git commit/push is left to the user).

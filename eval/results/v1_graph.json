@@ -7,12 +7,13 @@
       "predicted_category": "other",
       "true_is_duplicate": false,
       "predicted_is_duplicate": false,
-      "retrieval_hit": false,
+      "retrieval_hit": true,
       "is_grounded": true,
-      "retry_count": 2,
+      "retry_count": 1,
       "decision": "needs_human_review",
-      "latency_seconds": 37.7934668000089,
-      "cost_usd": 0.00198375
+      "latency_seconds": 38.972571399994195,
+      "cost_usd": 0.0015234,
+      "trace_id": null
     },
     {
       "issue_number": 3885,
@@ -21,11 +22,12 @@
       "true_is_duplicate": false,
       "predicted_is_duplicate": false,
       "retrieval_hit": false,
-      "is_grounded": false,
+      "is_grounded": true,
       "retry_count": 2,
       "decision": "ready_for_review",
-      "latency_seconds": 25.8933203999768,
-      "cost_usd": 0.00264765
+      "latency_seconds": 19.58427870000014,
+      "cost_usd": 0.0024285,
+      "trace_id": null
     },
     {
       "issue_number": 3888,
@@ -34,11 +36,12 @@
       "true_is_duplicate": false,
       "predicted_is_duplicate": false,
       "retrieval_hit": false,
-      "is_grounded": true,
+      "is_grounded": false,
       "retry_count": 2,
-      "decision": "ready_for_review",
-      "latency_seconds": 38.639344200026244,
-      "cost_usd": 0.002199
+      "decision": "needs_human_review",
+      "latency_seconds": 42.50545579998288,
+      "cost_usd": 0.0024732,
+      "trace_id": null
     },
     {
       "issue_number": 3832,
@@ -47,11 +50,12 @@
       "true_is_duplicate": false,
       "predicted_is_duplicate": false,
       "retrieval_hit": false,
-      "is_grounded": true,
+      "is_grounded": false,
       "retry_count": 2,
-      "decision": "ready_for_review",
-      "latency_seconds": 55.640101100027096,
-      "cost_usd": 0.0024059999999999997
+      "decision": "needs_human_review",
+      "latency_seconds": 62.05961890000617,
+      "cost_usd": 0.0030093,
+      "trace_id": null
     },
     {
       "issue_number": 3831,
@@ -63,8 +67,9 @@
       "is_grounded": false,
       "retry_count": 2,
       "decision": "ready_for_review",
-      "latency_seconds": 47.9132513999939,
-      "cost_usd": 0.00311655
+      "latency_seconds": 52.530728100042325,
+      "cost_usd": 0.00278085,
+      "trace_id": null
     },
     {
       "issue_number": 3882,
@@ -76,8 +81,9 @@
       "is_grounded": false,
       "retry_count": 2,
       "decision": "ready_for_review",
-      "latency_seconds": 48.05376019998221,
-      "cost_usd": 0.00258225
+      "latency_seconds": 44.1146925999783,
+      "cost_usd": 0.00238485,
+      "trace_id": null
     },
     {
       "issue_number": 3802,
@@ -89,8 +95,9 @@
       "is_grounded": false,
       "retry_count": 2,
       "decision": "ready_for_review",
-      "latency_seconds": 58.61578160000499,
-      "cost_usd": 0.00297225
+      "latency_seconds": 53.98235449998174,
+      "cost_usd": 0.00417615,
+      "trace_id": null
     },
     {
       "issue_number": 3887,
@@ -98,12 +105,13 @@
       "predicted_category": "bug",
       "true_is_duplicate": false,
       "predicted_is_duplicate": false,
-      "retrieval_hit": true,
+      "retrieval_hit": false,
       "is_grounded": false,
-      "retry_count": 0,
+      "retry_count": 2,
       "decision": "ready_for_review",
-      "latency_seconds": 26.333595799980685,
-      "cost_usd": 0.0021871500000000006
+      "latency_seconds": 54.531580900016706,
+      "cost_usd": 0.0025731,
+      "trace_id": null
     }
   ],
   "aggregate": {
@@ -112,9 +120,9 @@
     "duplicate_precision": null,
     "duplicate_recall": null,
     "retrieval_hit_rate": 0.125,
-    "groundedness_rate": 0.375,
-    "avg_latency_seconds": 42.3603276875001,
-    "avg_cost_usd": 0.002511825,
-    "total_cost_usd": 0.0200946
+    "groundedness_rate": 0.25,
+    "avg_latency_seconds": 46.03516011250031,
+    "avg_cost_usd": 0.00266866875,
+    "total_cost_usd": 0.02134935
   }
 }

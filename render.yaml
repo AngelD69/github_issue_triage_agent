@@ -1,0 +1,56 @@
+# Render Blueprint for the FastAPI webhook backend (free tier).
+# Deploy: render.com -> New -> Blueprint -> point at this repo.
+# Every env var below must be set in the Render dashboard (marked sync: false
+# so Render won't ask you to commit a value into this file). See DEPLOY.md.
+services:
+  - type: web
+    name: triage-agent-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: GITHUB_REPO
+        sync: false
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
+      - key: REVIEWER_API_KEY
+        sync: false
+      - key: CHROMA_PERSIST_DIR
+        value: /app/data/chroma
+      - key: EMBEDDING_MODEL
+        value: BAAI/bge-small-en-v1.5
+      - key: DRAFT_ONLY
+        value: "true"
+      - key: CONFIDENCE_THRESHOLD
+        value: "0.7"
+      - key: MAX_SEARCH_RETRIES
+        value: "2"
+      - key: MAX_STEPS_PER_ISSUE
+        value: "10"
+      - key: CHECKPOINT_DB_PATH
+        value: /app/data/checkpoints.sqlite
+      - key: PENDING_DRAFTS_PATH
+        value: /app/data/pending_drafts.json
+      - key: MAX_ISSUE_CHARS
+        value: "20000"
+      - key: DAILY_COST_CAP_USD
+        value: "5.0"
+      - key: COST_LOG_PATH
+        value: /app/data/cost_log.jsonl
+      - key: BLOCK_LIST_TERMS
+        value: ""
+      - key: LANGFUSE_PUBLIC_KEY
+        sync: false
+      - key: LANGFUSE_SECRET_KEY
+        sync: false
+      - key: LANGFUSE_HOST
+        value: https://cloud.langfuse.com

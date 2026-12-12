@@ -24,6 +24,7 @@ from triage_agent.nodes.human_review import human_review
 from triage_agent.nodes.rewrite_query import rewrite_query
 from triage_agent.nodes.search_docs import search_docs
 from triage_agent.nodes.write_reply import write_reply
+from triage_agent.observability import traced_node
 from triage_agent.state import TriageState
 
 
@@ -46,15 +47,23 @@ def build_graph(settings: Settings | None = None, checkpointer=None):
     settings = settings or get_settings()
     builder = StateGraph(TriageState)
 
-    builder.add_node("guard_issue", partial(guard_issue, settings=settings))
-    builder.add_node("classify", partial(classify, settings=settings))
-    builder.add_node("search_docs", partial(search_docs, settings=settings))
-    builder.add_node("grade_results", partial(grade_results, settings=settings))
-    builder.add_node("rewrite_query", rewrite_query)
-    builder.add_node("write_reply", partial(write_reply, settings=settings))
-    builder.add_node("confidence_check", partial(confidence_check, settings=settings))
-    builder.add_node("human_review", human_review)
-    builder.add_node("finalize", partial(finalize, settings=settings))
+    def _traced(node_fn, name):
+        return traced_node(node_fn, name, settings=settings)
+
+    builder.add_node("guard_issue", _traced(partial(guard_issue, settings=settings), "guard_issue"))
+    builder.add_node("classify", _traced(partial(classify, settings=settings), "classify"))
+    builder.add_node("search_docs", _traced(partial(search_docs, settings=settings), "search_docs"))
+    builder.add_node(
+        "grade_results", _traced(partial(grade_results, settings=settings), "grade_results")
+    )
+    builder.add_node("rewrite_query", _traced(rewrite_query, "rewrite_query"))
+    builder.add_node("write_reply", _traced(partial(write_reply, settings=settings), "write_reply"))
+    builder.add_node(
+        "confidence_check",
+        _traced(partial(confidence_check, settings=settings), "confidence_check"),
+    )
+    builder.add_node("human_review", _traced(human_review, "human_review"))
+    builder.add_node("finalize", _traced(partial(finalize, settings=settings), "finalize"))
 
     builder.set_entry_point("guard_issue")
     builder.add_edge("guard_issue", "classify")

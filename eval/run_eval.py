@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from eval.langfuse_push import push_eval_results  # noqa: E402
 from eval.metrics import (  # noqa: E402
     classification_accuracy,
     duplicate_precision_recall,
@@ -33,6 +34,7 @@ from triage_agent.config import Settings, get_settings  # noqa: E402
 from triage_agent.graph import build_graph  # noqa: E402
 from triage_agent.llm import CallUsage, call_structured, get_client  # noqa: E402
 from triage_agent.llm import call_structured as real_call_structured  # noqa: E402
+from triage_agent.observability import traced_run  # noqa: E402
 from triage_agent.schemas import Issue  # noqa: E402
 from triage_agent.state import TriageState  # noqa: E402
 
@@ -113,6 +115,7 @@ def run_agent(cases: list[EvalCase], settings: Settings) -> dict:
         tracker = {"cost": 0.0}
         start = time.perf_counter()
         with (
+            traced_run(settings, repo=case.repo, issue_number=case.issue_number) as trace,
             patch(
                 "triage_agent.nodes.classify.call_structured",
                 side_effect=_tracked_call_structured(tracker, settings.groq_model),
@@ -130,6 +133,9 @@ def run_agent(cases: list[EvalCase], settings: Settings) -> dict:
                 TriageState(issue=issue),
                 config={"configurable": {"thread_id": f"eval-{case.repo}#{case.issue_number}"}},
             )
+            if final_state.get("classification"):
+                trace.add_tag(f"category-{final_state['classification'].category.value}")
+            trace_id = trace.get_trace_id()
         latency = time.perf_counter() - start
 
         draft = final_state["draft"]
@@ -159,6 +165,7 @@ def run_agent(cases: list[EvalCase], settings: Settings) -> dict:
                 "decision": final_state["decision"].value if final_state["decision"] else None,
                 "latency_seconds": latency,
                 "cost_usd": tracker["cost"],
+                "trace_id": trace_id,
             }
         )
 
@@ -192,20 +199,25 @@ def run_baseline(cases: list[EvalCase], settings: Settings) -> dict:
 
     for case in cases:
         start = time.perf_counter()
-        prediction, usage = call_structured(
-            client=client,
-            model=settings.groq_model,
-            prompt=_baseline_prompt(case),
-            response_model=BaselineOutput,
-            return_usage=True,
-        )
-        judgement, judge_usage = call_structured(
-            client=client,
-            model=settings.groq_model,
-            prompt=_groundedness_prompt(prediction.answer_markdown, []),
-            response_model=GroundednessJudgement,
-            return_usage=True,
-        )
+        with traced_run(settings, repo=case.repo, issue_number=case.issue_number) as trace:
+            prediction, usage = call_structured(
+                client=client,
+                model=settings.groq_model,
+                prompt=_baseline_prompt(case),
+                response_model=BaselineOutput,
+                return_usage=True,
+                settings=settings,
+            )
+            judgement, judge_usage = call_structured(
+                client=client,
+                model=settings.groq_model,
+                prompt=_groundedness_prompt(prediction.answer_markdown, []),
+                response_model=GroundednessJudgement,
+                return_usage=True,
+                settings=settings,
+            )
+            trace.add_tag(f"category-{prediction.category.value}")
+            trace_id = trace.get_trace_id()
         latency = time.perf_counter() - start
         cost = usage.estimate_cost_usd(settings.groq_model) + judge_usage.estimate_cost_usd(
             settings.groq_model
@@ -221,6 +233,7 @@ def run_baseline(cases: list[EvalCase], settings: Settings) -> dict:
                 "is_grounded": judgement.is_grounded,
                 "latency_seconds": latency,
                 "cost_usd": cost,
+                "trace_id": trace_id,
             }
         )
 
@@ -257,6 +270,19 @@ def main() -> None:
         default=None,
         help="Chroma dir to search in agent mode; defaults to CHROMA_PERSIST_DIR from .env",
     )
+    parser.add_argument(
+        "--out-name",
+        default=None,
+        help="Results filename under eval/results/. Defaults to v1_graph.json (agent) "
+        "or baseline.json (baseline). Use e.g. v2_rewrite_query.json for a tuning iteration.",
+    )
+    parser.add_argument(
+        "--compare-to",
+        default="baseline.json",
+        help="Results filename under eval/results/ to print a comparison table against. "
+        "Defaults to baseline.json; pass e.g. v1_graph.json to compare against the prior "
+        "iteration instead.",
+    )
     args = parser.parse_args()
 
     if args.split == "heldout":
@@ -278,20 +304,32 @@ def main() -> None:
         run_baseline(cases, settings) if args.mode == "baseline" else run_agent(cases, settings)
     )
 
+    push_eval_results(
+        cases, results["per_case"], split=args.split, mode=args.mode, settings=settings
+    )
+
     results_dir = args.eval_dir / "results"
     results_dir.mkdir(parents=True, exist_ok=True)
-    out_name = "v1_graph.json" if args.mode == "agent" else "baseline.json"
+    default_out_name = "v1_graph.json" if args.mode == "agent" else "baseline.json"
+    out_name = args.out_name or default_out_name
     out_path = results_dir / out_name
     out_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
 
     print(metrics_to_markdown(f"{args.mode} ({args.split}, n={len(cases)})", results["aggregate"]))
     print(f"\nSaved per-case results to {out_path}")
 
-    baseline_path = results_dir / "baseline.json"
-    if args.mode == "agent" and baseline_path.exists():
-        baseline_results = json.loads(baseline_path.read_text(encoding="utf-8"))
+    compare_path = results_dir / args.compare_to
+    if args.mode == "agent" and compare_path.exists() and compare_path != out_path:
+        compare_results = json.loads(compare_path.read_text(encoding="utf-8"))
         print()
-        print(comparison_markdown(baseline_results["aggregate"], results["aggregate"]))
+        print(
+            comparison_markdown(
+                compare_results["aggregate"],
+                results["aggregate"],
+                left_label=compare_path.stem,
+                right_label=out_path.stem,
+            )
+        )
 
 
 if __name__ == "__main__":

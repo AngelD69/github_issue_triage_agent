@@ -73,7 +73,10 @@ def _issue_payload(
 
 def test_health(client):
     test_client, _ = client
-    assert test_client.get("/health").json() == {"status": "ok"}
+    body = test_client.get("/health").json()
+    assert body["status"] == "ok"
+    assert "groq_api_key_set" in body
+    assert "github_webhook_secret_set" in body
 
 
 def test_webhook_rejects_bad_signature(client):
@@ -120,6 +123,38 @@ def test_webhook_to_draft_to_approval_flow(client):
 
     # No longer pending after the decision.
     assert all(d["thread_id"] != thread_id for d in test_client.get("/drafts").json())
+
+
+def test_drafts_require_reviewer_key_when_configured(tmp_path):
+    settings = Settings(
+        github_webhook_secret=_SECRET,
+        reviewer_api_key="s3cret",
+        draft_only=False,
+        checkpoint_db_path=str(tmp_path / "checkpoints.sqlite"),
+        pending_drafts_path=str(tmp_path / "pending.json"),
+        cost_log_path=str(tmp_path / "cost_log.jsonl"),
+        block_list_terms="",
+        daily_cost_cap_usd=5.0,
+    )
+    api_module.reset_graph_cache()
+    with patch("triage_agent.api.get_settings", return_value=settings):
+        test_client = TestClient(app)
+
+        no_key_resp = test_client.get("/drafts")
+        assert no_key_resp.status_code == 401
+
+        wrong_key_resp = test_client.get("/drafts", headers={"X-Reviewer-Key": "nope"})
+        assert wrong_key_resp.status_code == 401
+
+        ok_resp = test_client.get("/drafts", headers={"X-Reviewer-Key": "s3cret"})
+        assert ok_resp.status_code == 200
+
+        decision_resp = test_client.post(
+            "/drafts/does-not-exist/decision",
+            json={"action": "approve", "reviewer": "alice"},
+        )
+        assert decision_resp.status_code == 401
+    api_module.reset_graph_cache()
 
 
 def test_decision_on_unknown_thread_is_404(client):

@@ -1,0 +1,60 @@
+{
+  "mode": "baseline",
+  "per_case": [
+    {
+      "issue_number": 3886,
+      "true_category": "other",
+      "predicted_category": "feature",
+      "true_is_duplicate": false,
+      "predicted_is_duplicate": false,
+      "is_grounded": false,
+      "latency_seconds": 3.00925110001117,
+      "cost_usd": 0.0008289,
+      "trace_id": null
+    },
+    {
+      "issue_number": 3907,
+      "true_category": "other",
+      "predicted_category": "other",
+      "true_is_duplicate": false,
+      "predicted_is_duplicate": false,
+      "is_grounded": false,
+      "latency_seconds": 2.3171142999781296,
+      "cost_usd": 0.00060615,
+      "trace_id": null
+    },
+    {
+      "issue_number": 3903,
+      "true_category": "other",
+      "predicted_category": "bug",
+      "true_is_duplicate": false,
+      "predicted_is_duplicate": false,
+      "is_grounded": false,
+      "latency_seconds": 10.957138300000224,
+      "cost_usd": 0.00108945,
+      "trace_id": null
+    },
+    {
+      "issue_number": 3822,
+      "true_category": "other",
+      "predicted_category": "bug",
+      "true_is_duplicate": false,
+      "predicted_is_duplicate": false,
+      "is_grounded": false,
+      "latency_seconds": 17.79123360000085,
+      "cost_usd": 0.00111345,
+      "trace_id": null
+    }
+  ],
+  "aggregate": {
+    "n_cases": 4,
+    "classification_accuracy": 0.25,
+    "duplicate_precision": null,
+    "duplicate_recall": null,
+    "retrieval_hit_rate": null,
+    "groundedness_rate": 0.0,
+    "avg_latency_seconds": 8.518684324997594,
+    "avg_cost_usd": 0.0009094875,
+    "total_cost_usd": 0.00363795
+  }
+}
