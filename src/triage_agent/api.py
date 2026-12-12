@@ -12,6 +12,9 @@ never calls GitHubClient directly.
 import hashlib
 import hmac
 import json
+import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -31,9 +34,60 @@ from triage_agent.state import TriageState
 
 logger = get_logger(__name__)
 
-app = FastAPI(title="triage-agent")
-
 _graph_cache: dict[str, Any] = {}
+
+# "not_started" | "building" | "ready" | "skipped" | "failed: <reason>" --
+# reported on /health so a cold start's progress (or failure) is visible
+# without digging through logs. Index building must never block uvicorn
+# from binding its port: Render's health check fails the deploy otherwise.
+_index_build_status = "not_started"
+
+
+def _build_index_in_background(settings: Settings) -> None:
+    global _index_build_status
+    if not settings.github_repo:
+        _index_build_status = "skipped: GITHUB_REPO not set"
+        return
+    if Path(settings.chroma_persist_dir).exists():
+        _index_build_status = "skipped: index already present"
+        return
+
+    _index_build_status = "building"
+    try:
+        from triage_agent.github_client import GitHubClient, GitHubError
+        from triage_agent.rag import build_index
+
+        data_dir = Path("data")
+        data_dir.mkdir(parents=True, exist_ok=True)
+        client = GitHubClient(settings=settings)
+        try:
+            issues = client.fetch_issues(settings.github_repo, state="all", max_issues=100)
+            docs = client.fetch_docs(settings.github_repo)
+        except GitHubError as exc:
+            _index_build_status = f"failed: GitHub fetch error: {exc}"
+            return
+        (data_dir / "issues.json").write_text(json.dumps(issues), encoding="utf-8")
+        (data_dir / "docs.json").write_text(json.dumps(docs), encoding="utf-8")
+
+        build_index(data_dir=data_dir, settings=settings)
+        _index_build_status = "ready"
+    except Exception as exc:  # noqa: BLE001 -- a background thread must not crash the process
+        logger.error("background index build failed", extra={"error": str(exc)})
+        _index_build_status = f"failed: {exc}"
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Kick off the index build off the request-serving thread, after the
+    port is already bound -- never block startup on a slow GitHub
+    fetch/embedding pass (that's what caused Render's health check to see
+    "no open ports" during a cold start before this existed)."""
+    settings = get_settings()
+    threading.Thread(target=_build_index_in_background, args=(settings,), daemon=True).start()
+    yield
+
+
+app = FastAPI(title="triage-agent", lifespan=_lifespan)
 
 
 def get_graph(settings: Settings | None = None):
@@ -120,6 +174,7 @@ def health() -> dict[str, Any]:
         "github_webhook_secret_set": bool(settings.github_webhook_secret),
         "reviewer_api_key_set": bool(settings.reviewer_api_key),
         "github_repo": settings.github_repo or None,
+        "index_build_status": _index_build_status,
     }
 
 
