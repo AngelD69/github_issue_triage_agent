@@ -577,3 +577,23 @@ new issue -> classify -> search docs -> grade results
   **Not yet pushed to an actual HF Space** -- next step is the user
   creating the Docker-SDK Space and running the `git subtree push`
   command from `DEPLOY.md`.
+- **HF's Docker-SDK hardware wasn't free on the user's account either**
+  (only paid hardware tiers were selectable with Docker SDK). Decided
+  with the user: host the dashboard on Render instead, as a second free
+  web service from the same `render.yaml` Blueprint, rather than keep
+  troubleshooting HF account/UI specifics. Renamed
+  `deploy/huggingface_space/` -> `deploy/dashboard/` (now a dual-purpose
+  folder: primary use is Render, HF Docker-SDK kept as a documented
+  fallback for accounts where it *is* free) and
+  `tests/test_huggingface_space_app.py` ->
+  `tests/test_dashboard_deploy_app.py` to match. `deploy/dashboard/
+  Dockerfile`'s CMD now respects `$PORT` (Render injects it) with a 7860
+  fallback (HF Docker Spaces' default, which sets no `$PORT`).
+  `render.yaml` gained a second service, `triage-agent-dashboard`
+  (`dockerContext: ./deploy/dashboard`, defaults to
+  `TRIAGE_DEMO_MODE=true`, with the real-backend env vars present but
+  commented out). `DEPLOY.md` restructured: Render (both services) is
+  now section 1, HF Spaces is section 2, explicitly marked optional/
+  account-dependent. 113 tests pass; ruff clean. User has not yet run
+  the actual Render Blueprint deploy for the second service -- next step
+  is that, then checking `https://<dashboard-service>.onrender.com/`.

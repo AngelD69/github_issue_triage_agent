@@ -1,4 +1,5 @@
-# Render Blueprint for the FastAPI webhook backend (free tier).
+# Render Blueprint for both free-tier services: the FastAPI webhook
+# backend and the Streamlit dashboard.
 # Deploy: render.com -> New -> Blueprint -> point at this repo.
 # Every env var below must be set in the Render dashboard (marked sync: false
 # so Render won't ask you to commit a value into this file). See DEPLOY.md.
@@ -54,3 +55,20 @@ services:
         sync: false
       - key: LANGFUSE_HOST
         value: https://cloud.langfuse.com
+
+  - type: web
+    name: triage-agent-dashboard
+    runtime: docker
+    plan: free
+    dockerfilePath: ./deploy/dashboard/Dockerfile
+    dockerContext: ./deploy/dashboard
+    healthCheckPath: /
+    envVars:
+      - key: TRIAGE_DEMO_MODE
+        value: "true"
+      # To show real drafts instead of the demo samples, remove
+      # TRIAGE_DEMO_MODE above and set these two instead:
+      # - key: TRIAGE_API_URL
+      #   value: https://triage-agent-api.onrender.com
+      # - key: TRIAGE_REVIEWER_KEY
+      #   sync: false   # must match triage-agent-api's REVIEWER_API_KEY

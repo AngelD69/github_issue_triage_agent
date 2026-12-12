@@ -8,8 +8,9 @@ reject it before anything is ever posted. It never posts on its own:
 GitHub's write API checks that flag itself, every time.
 
 Try the dashboard with no keys at all: see [DEPLOY.md](./DEPLOY.md) for
-the Hugging Face Space (demo mode) and Render (live backend) deploys, or
-run `TRIAGE_DEMO_MODE=true uv run streamlit run src/triage_agent/dashboard.py`
+the Render deploy (both the API and the dashboard, as separate free
+services from one Blueprint), or run
+`TRIAGE_DEMO_MODE=true uv run streamlit run src/triage_agent/dashboard.py`
 locally.
 
 ## How it works
@@ -47,7 +48,7 @@ is what makes the webhook API's two-step `POST /webhook/github` then later
 | Review UI | Streamlit |
 | Tracing | Langfuse (a true no-op until its keys are set) |
 | Tests | pytest, 111 tests, no real network/LLM calls in the suite |
-| Deploy | Render free tier (API, Docker) + Hugging Face Spaces (dashboard) |
+| Deploy | Render free tier, two Docker services (API + dashboard), one Blueprint |
 
 ## Results
 
